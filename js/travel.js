@@ -71,6 +71,21 @@
     return IMG_API + encodeURIComponent(prompt) + '&image_size=' + (size || 'landscape_4_3');
   }
 
+  /* 图片显示位置：scale（1–3）+ 偏移（相对图片尺寸的百分比，-0.5~0.5）
+     用 CSS transform 实现，不裁剪原图，换设备尺寸也保持一致观感 */
+  function normPos(p) {
+    const s = Math.min(3, Math.max(1, Number(p && p.scale) || 1));
+    const max = (s - 1) / (2 * s);
+    const clamp = v => Math.max(-max, Math.min(max, Number(v) || 0));
+    return { scale: s, x: clamp(p && p.x), y: clamp(p && p.y) };
+  }
+  function posStyle(p) {
+    if (!p) return '';
+    const q = normPos(p);
+    if (q.scale === 1 && !q.x && !q.y) return '';
+    return ' style="transform:translate(' + (q.x * 100).toFixed(2) + '%,' + (q.y * 100).toFixed(2) + '%) scale(' + q.scale.toFixed(3) + ');transition:none"';
+  }
+
   /* ---------------- 工具 ---------------- */
   function esc(s) {
     return String(s == null ? '' : s)
@@ -910,7 +925,7 @@
             return '<article class="tv-book" data-act="open-trip" data-id="' + esc(t.id) + '" style="--rot:' + rots[i % rots.length] + 'deg">' +
               '<div class="tv-book-stack s1"></div><div class="tv-book-stack s2"></div>' +
               '<div class="tv-book-cover">' +
-                '<img src="' + esc(t.cover) + '" referrerpolicy="no-referrer" alt="' + esc(t.destination) + '" loading="lazy" data-act="edit-cover" data-id="' + esc(t.id) + '" title="点击更换封面">' +
+                '<img src="' + esc(t.cover) + '" referrerpolicy="no-referrer" alt="' + esc(t.destination) + '" loading="lazy" data-act="edit-cover" data-id="' + esc(t.id) + '" title="点击更换封面"' + posStyle(t.coverPos) + '>' +
                 '<span class="tv-book-tape"></span>' +
                 '<span class="tv-book-stamp st-' + statusOf(t) + '">' + statusLabel(t) + '</span>' +
                 '<span class="tv-book-moods">' + coverMoods(t) + '</span>' +
@@ -1019,9 +1034,9 @@
     return renderOverview(t);
   }
 
-  function polaroid(src, caption, cls, rot, attrs) {
+  function polaroid(src, caption, cls, rot, attrs, pos) {
     return '<figure class="tv-polaroid ' + (cls || '') + '" style="--rot:' + (rot || -2) + 'deg">' +
-      '<img src="' + esc(src) + '" referrerpolicy="no-referrer" alt="' + esc(caption) + '" loading="lazy"' + (attrs ? ' ' + attrs : '') + '>' +
+      '<span class="tv-img-frame tv-img-frame-43"><img src="' + esc(src) + '" referrerpolicy="no-referrer" alt="' + esc(caption) + '" loading="lazy"' + (attrs ? ' ' + attrs : '') + posStyle(pos) + '></span>' +
       '<figcaption>' + esc(caption) + '</figcaption>' +
       '<span class="tv-tape"></span>' +
     '</figure>';
@@ -1065,8 +1080,8 @@
 
     return '<div class="tv-scrap-cover">' +
         '<div class="tv-scrap-photos">' +
-          polaroid(t.cover, t.destination + ' · ' + String(t.startDate).slice(0, 4), 'tv-polaroid-lg', -3, 'data-act="edit-cover"') +
-          dayPhotos.map((d, i) => polaroid(d.photo, d.city, 'tv-polaroid-sm', i === 0 ? 4 : -6, 'data-act="edit-day-photo" data-day="' + d.day + '"')).join('') +
+          polaroid(t.cover, t.destination + ' · ' + String(t.startDate).slice(0, 4), 'tv-polaroid-lg', -3, 'data-act="edit-cover"', t.coverPos) +
+          dayPhotos.map((d, i) => polaroid(d.photo, d.city, 'tv-polaroid-sm', i === 0 ? 4 : -6, 'data-act="edit-day-photo" data-day="' + d.day + '"', d.photoPos)).join('') +
           '<span class="tv-washi"></span>' +
         '</div>' +
         '<div class="tv-scrap-copy">' +
@@ -1257,7 +1272,7 @@
             '<button type="button" class="tv-mini-btn" data-act="new-activity" data-day="' + day.day + '" title="给这一天加行程">＋</button>' +
           '</header>' +
           '<div class="tv-day-scrap">' +
-            (day.photo ? polaroid(day.photo, day.city, 'tv-day-photo', idx % 2 ? 2.2 : -2.2, 'data-act="edit-day-photo" data-day="' + day.day + '"') : '') +
+            (day.photo ? polaroid(day.photo, day.city, 'tv-day-photo', idx % 2 ? 2.2 : -2.2, 'data-act="edit-day-photo" data-day="' + day.day + '"', day.photoPos) : '') +
             '<div class="tv-timeline">' +
               ((day.activities || []).length ? day.activities.map(a => {
                 const linked = expensesOfActivity(a.id);
@@ -1303,7 +1318,7 @@
           '</div>' +
           '<p class="tv-postcard-weather">' + esc(j.weather || '') + '</p>' +
           '<div class="tv-postcard-body">' +
-            ((j.photo || (d && d.photo)) ? '<img class="tv-postcard-photo" src="' + esc(j.photo || d.photo) + '" referrerpolicy="no-referrer" alt="" loading="lazy" data-act="edit-journal-photo" data-id="' + esc(j.id) + '" title="点击更换照片">' : '') +
+            ((j.photo || (d && d.photo)) ? '<span class="tv-postcard-photo" data-act="edit-journal-photo" data-id="' + esc(j.id) + '" title="点击更换照片"><span class="tv-img-frame tv-img-frame-43"><img src="' + esc(j.photo || d.photo) + '" referrerpolicy="no-referrer" alt="" loading="lazy"' + posStyle(j.photo ? j.photoPos : (d && d.photoPos)) + '></span></span>' : '') +
             '<p class="tv-postcard-text">' + esc(j.text) + '</p>' +
           '</div>' +
           '<span class="tv-postcard-edit">点击编辑</span>' +
@@ -1373,7 +1388,7 @@
         const whoTxt = who.length ? who.map(id => member(id).name).join('、') + '付' : '还没记录付款';
         return '<article class="tv-hotel" data-act="edit-hotel" data-id="' + h.id + '">' +
           (h.photo
-            ? '<div class="tv-hotel-photo" data-act="edit-hotel-photo" data-id="' + h.id + '" title="点击更换照片"><img src="' + esc(h.photo) + '" referrerpolicy="no-referrer" alt="' + esc(h.name) + '" loading="lazy"><span class="tv-tape"></span></div>'
+            ? '<div class="tv-hotel-photo" data-act="edit-hotel-photo" data-id="' + h.id + '" title="点击更换照片"><img src="' + esc(h.photo) + '" referrerpolicy="no-referrer" alt="' + esc(h.name) + '" loading="lazy"' + posStyle(h.photoPos) + '><span class="tv-tape"></span></div>'
             : '<div class="tv-hotel-photo tv-hotel-photo-none" data-act="edit-hotel-photo" data-id="' + h.id + '" title="点击添加照片"><span class="tv-hotel-key">KEY</span></div>') +
           '<div class="tv-hotel-body">' +
             '<div class="tv-hotel-top"><span class="tv-hotel-night">' + nt + ' 晚</span><h4>' + esc(h.name) + '</h4><p>' + esc(h.address || '') + '</p></div>' +
@@ -1890,12 +1905,25 @@
     const m = openModal(
       modalTitle(heading, '点击上传本地图片，或粘贴一张图片链接') +
       '<div class="tv-imgpick">' +
-        '<div class="tv-imgpick-prev' + ((pending || def) ? '' : ' empty') + '" id="tv-img-prev">' +
+        '<div class="tv-imgpick-prev' + (kind === 'cover' ? ' ratio-34' : kind === 'hotel' ? ' ratio-169' : '') + ((pending || def) ? '' : ' empty') + '" id="tv-img-prev">' +
           ((pending || def) ? '<img src="' + esc(pending || def) + '" referrerpolicy="no-referrer" alt="">' : '<span>还没有照片</span>') +
+        '</div>' +
+        '<div class="tv-imgadjust" id="tv-img-adjustbar" hidden>' +
+          '<div class="tv-imgadjust-line">' +
+            '<span>缩放</span>' +
+            '<input type="range" id="tv-img-zoom" min="1" max="3" step="0.01" value="1">' +
+            '<b id="tv-img-zoomval">100%</b>' +
+          '</div>' +
+          '<div class="tv-imgadjust-acts">' +
+            '<span class="tv-imgadjust-tip">拖动图片调整位置，滚轮 / 滑杆缩放</span>' +
+            '<button type="button" class="btn btn-ghost" id="tv-img-posreset">重置</button>' +
+            '<button type="button" class="btn btn-primary" id="tv-img-posok">保存调整</button>' +
+          '</div>' +
         '</div>' +
         '<div class="tv-imgpick-row">' +
           '<button type="button" class="btn btn-primary" id="tv-img-upload">上传本地图片</button>' +
           '<button type="button" class="btn btn-ghost" id="tv-img-default">恢复默认图</button>' +
+          '<button type="button" class="btn btn-ghost" id="tv-img-adjust">调整位置</button>' +
           '<input type="file" id="tv-img-file" accept="image/*" hidden>' +
         '</div>' +
         '<div class="field"><label>或粘贴图片链接</label>' +
@@ -1924,6 +1952,19 @@
 
     const box = m.querySelector('#tv-img-prev');
     const status = m.querySelector('#tv-img-status');
+    const bar = m.querySelector('#tv-img-adjustbar');
+    const zoom = m.querySelector('#tv-img-zoom');
+    const zoomVal = m.querySelector('#tv-img-zoomval');
+    let pos = normPos(kind === 'cover' ? trip.coverPos : (item && item.photoPos));
+    let adjusting = false;
+    const paint = () => {
+      const img = box.querySelector('img');
+      if (img) {
+        img.style.transform = 'translate(' + (pos.x * 100).toFixed(2) + '%,' + (pos.y * 100).toFixed(2) + '%) scale(' + pos.scale.toFixed(3) + ')';
+      }
+      if (zoom) zoom.value = String(pos.scale);
+      if (zoomVal) zoomVal.textContent = Math.round(pos.scale * 100) + '%';
+    };
     // 图床（微博/小红书等）带 Referer 会 403，统一用 no-referrer 请求
     const setPreview = (src, onLoaded) => {
       if (!src) {
@@ -1935,6 +1976,7 @@
       const img = new Image();
       img.referrerPolicy = 'no-referrer';
       img.alt = '';
+      img.draggable = false;
       img.onload = () => {
         if (typeof onLoaded === 'function') onLoaded(true);
       };
@@ -1946,8 +1988,62 @@
       img.src = src;
       box.innerHTML = '';
       box.appendChild(img);
+      paint();
       return img;
     };
+
+    /* 调整位置：拖动平移 + 滑杆/滚轮缩放 */
+    const resetPos = () => { pos = { scale: 1, x: 0, y: 0 }; paint(); };
+    let drag = null;
+    box.addEventListener('pointerdown', e => {
+      if (!adjusting || !box.querySelector('img')) return;
+      e.preventDefault();
+      try { box.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      drag = { cx: e.clientX, cy: e.clientY, x: pos.x, y: pos.y };
+      box.classList.add('dragging');
+    });
+    box.addEventListener('pointermove', e => {
+      if (!adjusting || !drag) return;
+      const r = box.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      pos = normPos({
+        scale: pos.scale,
+        x: drag.x + (e.clientX - drag.cx) / (r.width * pos.scale),
+        y: drag.y + (e.clientY - drag.cy) / (r.height * pos.scale)
+      });
+      paint();
+    });
+    const endDrag = () => { drag = null; box.classList.remove('dragging'); };
+    box.addEventListener('pointerup', endDrag);
+    box.addEventListener('pointercancel', endDrag);
+    box.addEventListener('wheel', e => {
+      if (!adjusting) return;
+      e.preventDefault();
+      const next = Math.min(3, Math.max(1, pos.scale - e.deltaY * 0.0015));
+      pos = normPos({ scale: next, x: pos.x, y: pos.y });
+      paint();
+    }, { passive: false });
+
+    m.querySelector('#tv-img-adjust').onclick = () => {
+      if (!box.querySelector('img')) return toast('先上传或粘贴一张图片，再调整位置', 'err');
+      adjusting = true;
+      bar.hidden = false;
+      box.classList.add('adjusting');
+      status.textContent = '拖动图片调整位置，滚轮或滑杆缩放，完成后点「保存调整」。';
+      paint();
+    };
+    m.querySelector('#tv-img-posok').onclick = () => {
+      adjusting = false;
+      bar.hidden = true;
+      box.classList.remove('adjusting');
+      status.textContent = '位置已调整，点「保存图片」生效。';
+    };
+    m.querySelector('#tv-img-posreset').onclick = resetPos;
+    zoom.addEventListener('input', () => {
+      pos = normPos({ scale: Number(zoom.value) || 1, x: pos.x, y: pos.y });
+      paint();
+    });
+    paint();
 
     const fileIn = m.querySelector('#tv-img-file');
     m.querySelector('#tv-img-upload').onclick = () => fileIn.click();
@@ -1959,6 +2055,7 @@
         const url = await fileToDataUrl(f);
         pending = url;
         urlBad = false;
+        pos = { scale: 1, x: 0, y: 0 };
         setPreview(url);
         m.querySelector('#tv-img-url').value = '';
         status.textContent = '本地图片已就绪，点「保存图片」生效。';
@@ -1972,6 +2069,7 @@
     m.querySelector('#tv-img-default').onclick = () => {
       pending = '';
       urlBad = false;
+      pos = { scale: 1, x: 0, y: 0 };
       setPreview(def);
       m.querySelector('#tv-img-url').value = '';
       status.textContent = def ? '已恢复默认生成的图片。' : '保存后使用默认图片。';
@@ -1984,6 +2082,7 @@
       if (!v) return toast('先粘贴一个图片链接', 'err');
       if (!/^(https?:\/\/|data:image\/)/i.test(v)) return toast('链接要以 http(s):// 开头', 'err');
       status.textContent = '正在加载预览…';
+      pos = { scale: 1, x: 0, y: 0 };
       setPreview(v, ok => {
         urlBad = !ok;
         if (ok) {
@@ -2032,10 +2131,23 @@
       const next = pending || def;
       if (!next) return toast('还没有选择图片', 'err');
       let old = '';
-      if (kind === 'cover') { old = trip.cover || ''; trip.cover = next; trip.coverMoods = picked.slice(); }
-      else { old = item.photo || ''; item.photo = next; }
+      let oldPos = null;
+      const finalPos = normPos(pos);
+      if (kind === 'cover') {
+        old = trip.cover || '';
+        oldPos = trip.coverPos;
+        trip.cover = next;
+        trip.coverPos = finalPos;
+        trip.coverMoods = picked.slice();
+      } else {
+        old = item.photo || '';
+        oldPos = item.photoPos;
+        item.photo = next;
+        item.photoPos = finalPos;
+      }
       if (!persist()) {
-        if (kind === 'cover') trip.cover = old; else item.photo = old;
+        if (kind === 'cover') { trip.cover = old; trip.coverPos = oldPos; }
+        else { item.photo = old; item.photoPos = oldPos; }
         return toast('图片太大，本机存储放不下，换一张小一点的试试', 'err');
       }
       App.closeModal();
