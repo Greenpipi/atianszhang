@@ -1850,24 +1850,60 @@
         img.onerror = () => reject(new Error('这张图片格式暂不支持'));
         img.onload = () => {
           try {
-            const MAX = 1280;
-            let w = img.naturalWidth || img.width;
-            let h = img.naturalHeight || img.height;
-            const ratio = Math.min(1, MAX / Math.max(w, h));
-            w = Math.max(1, Math.round(w * ratio));
-            h = Math.max(1, Math.round(h * ratio));
-            const c = document.createElement('canvas');
-            c.width = w; c.height = h;
-            const ctx = c.getContext('2d');
-            ctx.fillStyle = '#fff';
-            ctx.fillRect(0, 0, w, h);
-            ctx.drawImage(img, 0, 0, w, h);
-            resolve(c.toDataURL('image/jpeg', .82));
+            const iw = img.naturalWidth || img.width;
+            const ih = img.naturalHeight || img.height;
+            const BUDGET = 170 * 1024; // 压缩后 dataURL 字符数上限，避免撑爆 localStorage
+            const draw = (max, quality) => {
+              const ratio = Math.min(1, max / Math.max(iw, ih));
+              const w = Math.max(1, Math.round(iw * ratio));
+              const h = Math.max(1, Math.round(ih * ratio));
+              const c = document.createElement('canvas');
+              c.width = w; c.height = h;
+              const ctx = c.getContext('2d');
+              ctx.fillStyle = '#fff';
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+              return c.toDataURL('image/jpeg', quality);
+            };
+            let out = '';
+            // 逐级降低尺寸和质量，直到体积可接受
+            const sizes = [1280, 1000, 820, 680];
+            for (let i = 0; i < sizes.length; i++) {
+              for (let q = 0.82; q >= 0.55; q -= 0.09) {
+                out = draw(sizes[i], q);
+                if (out.length <= BUDGET) return resolve(out);
+              }
+            }
+            resolve(out);
           } catch (e) { reject(new Error('图片处理失败')); }
         };
         img.src = String(reader.result);
       };
       reader.readAsDataURL(file);
+    });
+  }
+
+  /* 把已有的 dataURL 再压小一档，用于本机存储告急时的兜底 */
+  function shrinkDataUrl(src, max, quality) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onerror = () => resolve('');
+      img.onload = () => {
+        try {
+          const iw = img.naturalWidth || img.width;
+          const ih = img.naturalHeight || img.height;
+          const ratio = Math.min(1, max / Math.max(iw, ih));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(iw * ratio));
+          c.height = Math.max(1, Math.round(ih * ratio));
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', quality));
+        } catch (e) { resolve(''); }
+      };
+      img.src = src;
     });
   }
 
@@ -2126,29 +2162,39 @@
       });
     }
 
-    m.querySelector('#tv-img-save').onclick = () => {
+    m.querySelector('#tv-img-save').onclick = async () => {
       if (urlBad) return toast('这张图还没加载成功，换一个链接或上传本地图片', 'err');
       const next = pending || def;
       if (!next) return toast('还没有选择图片', 'err');
       let old = '';
       let oldPos = null;
+      let oldMoods = null;
       const finalPos = normPos(pos);
-      if (kind === 'cover') {
-        old = trip.cover || '';
-        oldPos = trip.coverPos;
-        trip.cover = next;
-        trip.coverPos = finalPos;
-        trip.coverMoods = picked.slice();
-      } else {
-        old = item.photo || '';
-        oldPos = item.photoPos;
-        item.photo = next;
-        item.photoPos = finalPos;
-      }
+      const apply = url => {
+        if (kind === 'cover') { trip.cover = url; trip.coverPos = finalPos; trip.coverMoods = picked.slice(); }
+        else { item.photo = url; item.photoPos = finalPos; }
+      };
+      if (kind === 'cover') { old = trip.cover || ''; oldPos = trip.coverPos; oldMoods = trip.coverMoods; }
+      else { old = item.photo || ''; oldPos = item.photoPos; }
+      apply(next);
       if (!persist()) {
-        if (kind === 'cover') { trip.cover = old; trip.coverPos = oldPos; }
+        // 本机配额不够时自动再压一档重试（只针对本地图片，链接无法压缩）
+        if (/^data:image\//.test(next)) {
+          const small = await shrinkDataUrl(next, 640, 0.5);
+          if (small && small.length < next.length) {
+            apply(small);
+            if (persist()) {
+              App.closeModal();
+              render();
+              return toast('本机空间紧张，照片已自动压缩后保存', 'ok');
+            }
+          }
+        }
+        if (kind === 'cover') { trip.cover = old; trip.coverPos = oldPos; trip.coverMoods = oldMoods; }
         else { item.photo = old; item.photoPos = oldPos; }
-        return toast('图片太大，本机存储放不下，换一张小一点的试试', 'err');
+        let used = '';
+        try { used = '（当前已占 ' + (JSON.stringify(state).length / 1024 / 1024).toFixed(1) + 'MB）'; } catch (e) { /* ignore */ }
+        return toast('浏览器本机存储已满' + used + '：删掉旧旅行册里的照片，或改用图片链接', 'err');
       }
       App.closeModal();
       render();
