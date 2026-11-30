@@ -678,6 +678,7 @@
         } else if (i >= 0) {
           delete App.state.records[i]._pending;
         }
+        delete exp._authRetry;
         persist();
         if (App._cacheSnapshot) App._cacheSnapshot();
       }).catch(err => {
@@ -685,7 +686,14 @@
         if (i >= 0) App.state.records.splice(i, 1);
         exp.recordId = null;
         persist();
-        toast('同步到记账本失败：' + ((err && err.message) || err), 'err');
+        const msg = (err && err.message) || String(err);
+        /* 会话还没恢复好导致的失败：稍后静默重试一次，不打扰用户 */
+        if (/登录状态/.test(msg) && !exp._authRetry) {
+          exp._authRetry = 1;
+          setTimeout(() => syncRecord(exp), 1500);
+          return;
+        }
+        toast('同步到记账本失败：' + msg, 'err');
       });
     } catch (e) {
       toast('同步到记账本失败：' + (e.message || e), 'err');
