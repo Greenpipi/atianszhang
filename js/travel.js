@@ -358,6 +358,49 @@
     toast('旅行账本云同步未开启：到「设置 → 建表 SQL」重新执行一次，即可跨设备同步', 'err');
   }
 
+  /* 合并云端与本机：两边的行程 / 活动 / 账单 / 日志 / 酒店都保留，按 id 去重。
+     起因：两台设备各自保存，先推上去的旧版本会把另一台刚记的行程覆盖掉。 */
+  function mergeStates(cloud, local) {
+    const out = JSON.parse(JSON.stringify(cloud));
+    const union = (into, extra) => {
+      if (!Array.isArray(extra)) return;
+      const ids = new Set(into.map(x => x && x.id));
+      const recIds = new Set(into.map(x => x && x.recordId).filter(Boolean));
+      extra.forEach(x => {
+        if (!x || !x.id || ids.has(x.id)) return;
+        if (x.recordId && recIds.has(x.recordId)) return;
+        into.push(x);
+      });
+    };
+    out.trips = out.trips || [];
+    ((local && local.trips) || []).forEach(lt => {
+      const ct = out.trips.find(x => x.id === lt.id);
+      if (!ct) { out.trips.push(lt); return; }
+      /* 两边日期不一致时取并集，避免刚延长的那几天被旧版本裁掉 */
+      if (lt.startDate && (!ct.startDate || lt.startDate < ct.startDate)) ct.startDate = lt.startDate;
+      if (lt.endDate && (!ct.endDate || lt.endDate > ct.endDate)) ct.endDate = lt.endDate;
+      ct.members = ct.members || []; union(ct.members, lt.members);
+      ct.hotels = ct.hotels || []; union(ct.hotels, lt.hotels);
+      ct.expenses = ct.expenses || []; union(ct.expenses, lt.expenses);
+      ct.journals = ct.journals || []; union(ct.journals, lt.journals);
+      ct.days = ct.days || [];
+      (lt.days || []).forEach(ld => {
+        const cd = ct.days.find(x => x.date === ld.date);
+        if (!cd) {
+          /* 只补回仍在本次旅行日期范围内的天，避免把改日期前的旧天也搬回来 */
+          if (ld.date >= ct.startDate && ld.date <= ct.endDate) ct.days.push(ld);
+          return;
+        }
+        cd.activities = cd.activities || [];
+        union(cd.activities, ld.activities);
+        cd.activities.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      });
+      ct.days.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    });
+    out.trips.forEach(t => { t.days = (t.days || []).sort((a, b) => (a.date || '').localeCompare(b.date || '')); });
+    return out;
+  }
+
   function pullCloudOnce() {
     if (cloudSync !== 'idle' || !cloudReady()) { if (!cloudReady()) cloudSync = 'off'; return; }
     cloudSync = 'syncing';
@@ -366,16 +409,20 @@
       const cloudOk = row && row.data && hasOwnTrips(row.data);
       if (cloudOk) {
         const ts = Date.parse(row.updated_at) || 0;
-        if (ts > (Number(state.updatedAt) || 0) + 2000) {
-          const next = normalizeState(row.data);
-          next.updatedAt = ts;
-          state = next;
-          try { localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state)); } catch (e) { /* 配额不足时仅内存生效 */ }
-          cloudSync = 'done';
-          render();
-          toast('已同步云端的旅行账本', 'ok');
-          return;
-        }
+        const localTs = Number(state.updatedAt) || 0;
+        const cloudState = normalizeState(row.data);
+        const beforeJson = JSON.stringify(cloudState);
+        const next = mergeStates(cloudState, state);
+        const merged = JSON.stringify(next) !== beforeJson;
+        next.updatedAt = Math.max(ts, localTs, merged ? Date.now() : 0);
+        state = next;
+        try { localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state)); } catch (e) { /* 配额不足时仅内存生效 */ }
+        cloudSync = 'done';
+        render();
+        /* 本机有云端没有的内容：合并结果再推回云端 */
+        if (merged) pushCloudSoon();
+        else if (ts > localTs + 2000) toast('已同步云端的旅行账本', 'ok');
+        return;
       }
       cloudSync = 'done';
       // 云端没有 / 比本机旧：把本机真实账本推上去（示例册子不推）
