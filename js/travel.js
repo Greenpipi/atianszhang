@@ -2917,31 +2917,21 @@
     const p = s.pairs.find(x => x.id === mid);
     if (!p) return null;
     const c = THEME_COLORS[state.theme] || THEME_COLORS.bloom;
-    /* 明细按日期分组：每组以「DAY N · 当天行程主题」作为小标题 */
-    const CAP = 28;
+    /* 明细按日期分组：全部显示，不再截断；日期能对上行程天的才标 DAY N */
     const all = p.items.slice().sort((a, b) => String(a.exp.date).localeCompare(String(b.exp.date)));
-    const shown = all.slice(0, CAP);
     const groups = [];
-    shown.forEach(it => {
+    all.forEach(it => {
       const date = String(it.exp.date || '');
       const last = groups[groups.length - 1];
       if (last && last.date === date) last.items.push(it);
       else groups.push({ date: date, items: [it] });
     });
     const dayOf = date => {
-      const days = t.days || [];
-      const idx = days.findIndex(dd => dd.date === date);
-      const d = idx >= 0 ? days[idx] : null;
-      let n = d && d.day ? d.day : (idx >= 0 ? idx + 1 : 0);
-      if (!n) {
-        n = Math.round((parseDate(date) - parseDate(t.startDate)) / 86400000) + 1;
-        if (!isFinite(n) || n < 1) n = 1;
-      }
-      return { day: n, title: (d && (d.theme || d.city)) || '' };
+      const d = (t.days || []).find(dd => dd.date === date) || null;
+      return d ? { day: d.day, title: d.theme || d.city || '' } : null;
     };
-    const overflow = all.length - shown.length;
-    const contentH = groups.reduce((sum, gr) => sum + 46 + gr.items.length * 50, 0) + (overflow > 0 ? 24 : 0);
-    const W = 760, H = Math.max(440, 300 + contentH + 40);
+    const contentH = groups.reduce((sum, gr) => sum + 44 + gr.items.length * 50 + 10, 0);
+    const W = 760, H = Math.max(440, 300 + contentH + 56);
     const canvas = document.createElement('canvas');
     const dpr = 2;
     canvas.width = W * dpr; canvas.height = H * dpr;
@@ -2994,7 +2984,7 @@
       return str + '…';
     }
 
-    if (!shown.length) {
+    if (!all.length) {
       g.fillStyle = c.faint;
       g.font = '14px "PingFang SC", sans-serif';
       g.fillText('这趟旅行没有和 ' + p.name + ' 之间的共同消费。', 68, 316);
@@ -3004,8 +2994,9 @@
     let y = 300;
     groups.forEach(gr => {
       const di = dayOf(gr.date);
-      const tag = 'DAY ' + di.day;
-      const rightTxt = shortDate(gr.date) + ' · ' + WEEK[parseDate(gr.date).getDay()];
+      const wd = WEEK[parseDate(gr.date).getDay()];
+      const tag = di ? ('DAY ' + di.day) : shortDate(gr.date);
+      const rightTxt = di ? shortDate(gr.date) + ' · ' + wd : wd;
       g.font = '600 12px "PingFang SC", sans-serif';
       const rw = g.measureText(rightTxt).width;
       g.font = '700 15px "PingFang SC", sans-serif';
@@ -3015,16 +3006,15 @@
       g.fillStyle = c.accent;
       g.font = '700 15px "PingFang SC", sans-serif';
       g.fillText(tag, 68, y);
-      g.fillStyle = c.ink;
-      g.font = '600 15px "PingFang SC", sans-serif';
-      if (di.title) g.fillText(fit(di.title, Math.max(40, titleMax)), 68 + tagW + 12, y);
+      if (di && di.title) {
+        g.fillStyle = c.ink;
+        g.font = '600 15px "PingFang SC", sans-serif';
+        g.fillText(fit(di.title, Math.max(40, titleMax)), 68 + tagW + 12, y);
+      }
       g.fillStyle = c.faint;
       g.font = '12px "PingFang SC", sans-serif';
       g.fillText(rightTxt, W - 68 - rw, y);
-
-      g.strokeStyle = c.line; g.lineWidth = 1;
-      g.beginPath(); g.moveTo(68, y + 12); g.lineTo(W - 68, y + 12); g.stroke();
-      y += 38;
+      y += 34;
 
       gr.items.forEach(it => {
         const amtTxt = (it.dir === 1 ? '+' : '−') + money2(yuan(it.cents)).slice(1);
@@ -3041,14 +3031,8 @@
         g.fillText(amtTxt, W - 68 - aw, y);
         y += 50;
       });
-      y += 8;
+      y += 10;
     });
-
-    if (overflow > 0) {
-      g.fillStyle = c.faint;
-      g.font = '12px "PingFang SC", sans-serif';
-      g.fillText('另有 ' + overflow + ' 笔未在图中显示', 68, y + 4);
-    }
 
     return canvas;
   }
