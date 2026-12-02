@@ -286,16 +286,31 @@
     if (!state || stateKey !== k) {
       stateKey = k;
       state = loadFor(k);
-      pullCloudOnce();
+      cloudSync = 'idle';
     }
+    /* 暖启动阶段真实会话还没恢复，此时拉云端会被 RLS 过滤成空；
+       等 Store.user.id 就绪后再补拉一次，避免一直用本机旧快照 */
+    if (cloudSync === 'off' && cloudReady()) cloudSync = 'idle';
+    if (cloudSync === 'idle') pullCloudOnce();
     return state;
   }
 
   function persist() {
     state.updatedAt = Date.now();
-    try { localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state)); } catch (e) { console.warn('保存旅行数据失败', e); return false; }
+    let ok = true;
+    try {
+      localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state));
+    } catch (e) {
+      ok = false;
+      console.warn('保存旅行数据失败（本机存储已满）', e);
+    }
+    /* 本机写失败也要推云端：否则刷新后会退回旧快照，刚记的行程就“消失”了 */
+    if (!ok && !quotaWarned) {
+      quotaWarned = true;
+      toast('本机存储空间不足，正在改存云端；建议删掉旧旅行册里的照片腾出空间', 'err');
+    }
     pushCloudSoon();
-    return true;
+    return ok;
   }
 
   /* ---------------- 云端同步（Supabase travel_state 表） ----------------
@@ -303,6 +318,7 @@
      示例册子（seed）不参与同步，避免新设备把演示数据反向覆盖真实账本。 */
   let cloudSync = 'idle';   // idle | syncing | done | missing | off
   let cloudTimer = null;
+  let quotaWarned = false;
 
   function hasOwnTrips(s) {
     const list = (s && Array.isArray(s.trips)) ? s.trips : [];
@@ -311,9 +327,16 @@
 
   function cloudReady() {
     try {
-      return typeof Store !== 'undefined' && Store.mode === 'supabase' && !!Store.user
+      return typeof Store !== 'undefined' && Store.mode === 'supabase' && !!Store.user && !!Store.user.id
         && typeof Store.getTravelState === 'function' && typeof Store.saveTravelState === 'function';
     } catch (e) { return false; }
+  }
+
+  /* 立刻把待推送的改动发到云端（页面隐藏 / 关闭前调用，避免防抖中的最后一次修改丢失） */
+  function flushCloud() {
+    clearTimeout(cloudTimer);
+    if (!cloudReady() || !hasOwnTrips(state)) return;
+    try { Store.saveTravelState(state).catch(() => {}); } catch (e) { /* ignore */ }
   }
 
   function pushCloudSoon() {
@@ -326,7 +349,7 @@
           warnMissingCloud();
         }
       }).catch(() => {});
-    }, 800);
+    }, 400);
   }
 
   function warnMissingCloud() {
@@ -2317,8 +2340,9 @@
       }
       t.days.forEach(d => { if (d.activities) d.activities.sort((x, y) => (x.time || '').localeCompare(y.time || '')); });
       t.expenses.forEach(e => { if (e.activityId === next.id) e.day = targetDay; });
-      persist(); App.closeModal(); render();
-      toast(editing ? '行程已更新' : '行程已添加', 'ok');
+      const saved = persist();
+      App.closeModal(); render();
+      if (saved) toast(editing ? '行程已更新' : '行程已添加', 'ok');
     };
   }
 
@@ -2523,10 +2547,10 @@
         target = Object.assign({ id: uid('e') }, patch);
         t.expenses.push(target);
       }
-      persist();
+      const saved = persist();
       syncRecord(target);
       App.closeModal(); render();
-      toast(editing ? '账单已更新' : '已记入旅行账本', 'ok');
+      if (saved) toast(editing ? '账单已更新' : '已记入旅行账本', 'ok');
     };
   }
 
@@ -2952,6 +2976,11 @@
   if (typeof document !== 'undefined') {
     document.addEventListener('DOMContentLoaded', () => {
       if (state && state.view) render();
+    });
+    /* 页面切到后台 / 关闭时，把还在防抖里的最后一次修改立刻推云端 */
+    window.addEventListener('pagehide', flushCloud);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushCloud();
     });
   }
 })();
