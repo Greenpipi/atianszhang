@@ -706,6 +706,65 @@
     if (App._cacheSnapshot) App._cacheSnapshot();
   }
 
+  /* ---------- 从记账本补回丢失的旅行账单 / 行程 ----------
+     同步覆盖事故后，记账本里的记录还在（note 形如「旅行 · 册名｜项目名」），
+     但旅行册里的对应账单/行程可能已经丢了。这里把它们找出来，按日期重建。 */
+  function orphanTravelRecords(t) {
+    const records = (typeof App !== 'undefined' && App.state && App.state.records) || [];
+    const prefix = '旅行 · ' + ((t && t.title) || '') + '｜';
+    const linked = new Set();
+    (state.trips || []).forEach(tt => (tt.expenses || []).forEach(e => { if (e.recordId) linked.add(e.recordId); }));
+    const out = [];
+    records.forEach(r => {
+      const note = String(r.note || '');
+      if (note.indexOf(prefix) !== 0) return;
+      if (r.id && linked.has(r.id)) return;
+      /* 日期不在本趟范围内就不算这本旅行册的（防止同名旅行册互相串账） */
+      if (r.date && t && t.startDate && t.endDate && (r.date < t.startDate || r.date > t.endDate)) return;
+      const title = note.slice(prefix.length).replace(/（\d+ 人 AA，已记我的份额）$/, '').trim() || r.sub || '旅行账单';
+      out.push({ rec: r, title: title });
+    });
+    return out;
+  }
+
+  function recoverOrphanRecords() {
+    const t = T();
+    if (!t) return;
+    const list = orphanTravelRecords(t);
+    if (!list.length) return toast('没有需要补回的账单', '');
+    let n = 0;
+    list.forEach(item => {
+      const rec = item.rec;
+      const date = rec.date || t.startDate || todayStr();
+      let exp = (t.expenses || []).find(e => e.recordId === rec.id);
+      if (!exp) {
+        exp = {
+          id: uid('e'), title: item.title, amount: Number(rec.amount) || 0,
+          ledgerCat: rec.category || '', ledgerSub: rec.sub || '',
+          category: travelCatId(rec.category, rec.sub), date: date, day: dayOfDate(date),
+          payerId: 'me', participants: ['me'], note: '由记账本补回',
+          sync: false, mirror: true, recordId: rec.id, hotelId: ''
+        };
+        t.expenses.push(exp);
+      }
+      const day = t.days.find(d => d.date === date);
+      if (day) {
+        day.activities = day.activities || [];
+        let act = day.activities.find(a => a.title === item.title);
+        if (!act) {
+          act = { id: uid('a'), time: '09:00', title: item.title, place: '', note: '由记账本补回', cost: 0 };
+          day.activities.push(act);
+        }
+        if (!exp.activityId) exp.activityId = act.id;
+        day.activities.sort((x, y) => (x.time || '').localeCompare(y.time || ''));
+      }
+      n++;
+    });
+    persist();
+    render();
+    toast('已补回 ' + n + ' 笔行程 / 账单', 'ok');
+  }
+
   function syncRecord(exp) {
     if (typeof App === 'undefined' || !App.state) return;
     /* 记账本转来的镜像账单：金额 / 日期以旅行侧修改为准回写，但绝不重建或删除原记录 */
@@ -1332,10 +1391,16 @@
 
   /* ---------- 行程 ---------- */
   function renderPlan(t) {
+    const orphans = orphanTravelRecords(t);
     return '<div class="tv-section-head">' +
         '<div><span class="tv-eyebrow">Itinerary</span><h3>每天要去哪</h3><p>点任意行程可编辑；也可以直接从行程记一笔，自动建立关联。</p></div>' +
         '<button type="button" class="tv-btn solid" data-act="new-activity">＋ 加行程</button>' +
       '</div>' +
+      (orphans.length ? '<section class="tv-panel">' +
+        '<div class="tv-panel-head"><h4>记账本里有 ' + orphans.length + ' 笔这趟旅行的账单没归到旅行册</h4>' +
+          '<button type="button" class="tv-btn solid" data-act="recover-records">补回行程 / 账单</button></div>' +
+        '<p class="tv-hint">多为之前同步覆盖造成。补回会按账单的日期和标题重建行程（时间默认 09:00，之后再手动改）；金额是记账本里我的 AA 份额，不是消费总额。</p>' +
+      '</section>' : '') +
       t.days.map((day, idx) => {
         const planned = (day.activities || []).reduce((s, a) => s + cents(a.cost), 0);
         return '<section class="tv-day-page" style="--rot:' + (idx % 2 ? -0.5 : 0.45) + 'deg">' +
@@ -1624,6 +1689,7 @@
     else if (act === 'go-expenses') { state.tab = 'expenses'; persist(); render(); }
     else if (act === 'go-hotels') { state.tab = 'hotels'; persist(); render(); }
     else if (act === 'person-copy') copyPersonSettle(ds.id);
+    else if (act === 'recover-records') recoverOrphanRecords();
   }
 
   function openTrip(id) {
