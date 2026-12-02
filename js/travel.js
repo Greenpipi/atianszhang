@@ -2780,8 +2780,31 @@
     const p = s.pairs.find(x => x.id === mid);
     if (!p) return null;
     const c = THEME_COLORS[state.theme] || THEME_COLORS.bloom;
-    const items = p.items.slice(0, 18);
-    const W = 760, H = Math.max(420, 330 + Math.max(1, items.length) * 54);
+    /* 明细按日期分组：每组以「DAY N · 当天行程主题」作为小标题 */
+    const CAP = 28;
+    const all = p.items.slice().sort((a, b) => String(a.exp.date).localeCompare(String(b.exp.date)));
+    const shown = all.slice(0, CAP);
+    const groups = [];
+    shown.forEach(it => {
+      const date = String(it.exp.date || '');
+      const last = groups[groups.length - 1];
+      if (last && last.date === date) last.items.push(it);
+      else groups.push({ date: date, items: [it] });
+    });
+    const dayOf = date => {
+      const days = t.days || [];
+      const idx = days.findIndex(dd => dd.date === date);
+      const d = idx >= 0 ? days[idx] : null;
+      let n = d && d.day ? d.day : (idx >= 0 ? idx + 1 : 0);
+      if (!n) {
+        n = Math.round((parseDate(date) - parseDate(t.startDate)) / 86400000) + 1;
+        if (!isFinite(n) || n < 1) n = 1;
+      }
+      return { day: n, title: (d && (d.theme || d.city)) || '' };
+    };
+    const overflow = all.length - shown.length;
+    const contentH = groups.reduce((sum, gr) => sum + 46 + gr.items.length * 50, 0) + (overflow > 0 ? 24 : 0);
+    const W = 760, H = Math.max(440, 300 + contentH + 40);
     const canvas = document.createElement('canvas');
     const dpr = 2;
     canvas.width = W * dpr; canvas.height = H * dpr;
@@ -2827,27 +2850,68 @@
     g.strokeStyle = c.line;
     g.beginPath(); g.moveTo(68, 266); g.lineTo(W - 68, 266); g.stroke();
 
-    if (!items.length) {
+    function fit(text, maxW) {
+      let str = String(text == null ? '' : text);
+      if (g.measureText(str).width <= maxW) return str;
+      while (str.length > 1 && g.measureText(str + '…').width > maxW) str = str.slice(0, -1);
+      return str + '…';
+    }
+
+    if (!shown.length) {
       g.fillStyle = c.faint;
       g.font = '14px "PingFang SC", sans-serif';
       g.fillText('这趟旅行没有和 ' + p.name + ' 之间的共同消费。', 68, 316);
+      return canvas;
     }
-    items.forEach((it, i) => {
-      const y = 306 + i * 54;
-      g.fillStyle = c.faint;
-      g.font = '12px "PingFang SC", sans-serif';
-      g.fillText(shortDate(it.exp.date), 68, y);
+
+    let y = 300;
+    groups.forEach(gr => {
+      const di = dayOf(gr.date);
+      const tag = 'DAY ' + di.day;
+      const rightTxt = shortDate(gr.date) + ' · ' + WEEK[parseDate(gr.date).getDay()];
+      g.font = '600 12px "PingFang SC", sans-serif';
+      const rw = g.measureText(rightTxt).width;
+      g.font = '700 15px "PingFang SC", sans-serif';
+      const tagW = g.measureText(tag).width;
+      const titleMax = W - 68 - (68 + tagW + 12) - rw - 24;
+
+      g.fillStyle = c.accent;
+      g.font = '700 15px "PingFang SC", sans-serif';
+      g.fillText(tag, 68, y);
       g.fillStyle = c.ink;
-      g.font = '600 14px "PingFang SC", sans-serif';
-      g.fillText(String(it.exp.title || '').slice(0, 14), 118, y);
+      g.font = '600 15px "PingFang SC", sans-serif';
+      if (di.title) g.fillText(fit(di.title, Math.max(40, titleMax)), 68 + tagW + 12, y);
       g.fillStyle = c.faint;
       g.font = '12px "PingFang SC", sans-serif';
-      g.fillText((it.dir === 1 ? p.name : s.meName) + ' 应分摊 · 总额 ' + money(yuan(cents(it.exp.amount))), 118, y + 20);
-      g.fillStyle = it.dir === 1 ? c.accent2 : c.accent;
-      g.font = '600 15px "PingFang SC", sans-serif';
-      const txt = (it.dir === 1 ? '+' : '−') + money2(yuan(it.cents)).slice(1);
-      g.fillText(txt, W - 68 - g.measureText(txt).width, y);
+      g.fillText(rightTxt, W - 68 - rw, y);
+
+      g.strokeStyle = c.line; g.lineWidth = 1;
+      g.beginPath(); g.moveTo(68, y + 12); g.lineTo(W - 68, y + 12); g.stroke();
+      y += 38;
+
+      gr.items.forEach(it => {
+        const amtTxt = (it.dir === 1 ? '+' : '−') + money2(yuan(it.cents)).slice(1);
+        g.font = '600 15px "PingFang SC", sans-serif';
+        const aw = g.measureText(amtTxt).width;
+        g.fillStyle = c.ink;
+        g.font = '600 14px "PingFang SC", sans-serif';
+        g.fillText(fit(it.exp.title, W - 68 - 68 - aw - 24), 68, y);
+        g.fillStyle = c.faint;
+        g.font = '12px "PingFang SC", sans-serif';
+        g.fillText((it.dir === 1 ? p.name : s.meName) + ' 应分摊 · 总额 ' + money(yuan(cents(it.exp.amount))), 68, y + 20);
+        g.fillStyle = it.dir === 1 ? c.accent2 : c.accent;
+        g.font = '600 15px "PingFang SC", sans-serif';
+        g.fillText(amtTxt, W - 68 - aw, y);
+        y += 50;
+      });
+      y += 8;
     });
+
+    if (overflow > 0) {
+      g.fillStyle = c.faint;
+      g.font = '12px "PingFang SC", sans-serif';
+      g.fillText('另有 ' + overflow + ' 笔未在图中显示', 68, y + 4);
+    }
 
     return canvas;
   }
