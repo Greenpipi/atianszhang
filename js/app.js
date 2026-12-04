@@ -23,6 +23,7 @@ const App = {
     route: 'home',
     ledgers: [], categories: [], records: [], budgets: [], templates: [],
     bills: [],              // 周期性待办账单（独立于 records）
+    accounts: [],           // 账户余额快照（每个账户一行，balances 存各期余额）
     billsTab: 'due',        // due 本月待付 / all 全部 / overview 今年总览
     currentLedgerId: null,
     ledgerMonth: thisMonth(),
@@ -32,7 +33,8 @@ const App = {
     list: { sortKey: 'date', sortDir: 'desc', page: 1 },
     rentalMonth: thisMonth(),
     rentalScope: 'month',   // 出租屋统计范围：month 本月 / year 本年 / all 总计
-    stats: { period: 'month', month: thisMonth(), year: String(new Date().getFullYear()), scope: 'ledger', cat: '日常支出', pie: 'expense' },
+    stats: { period: 'month', month: thisMonth(), year: String(new Date().getFullYear()), scope: 'ledger', cat: '日常支出', pie: 'expense', tab: 'analysis', openCat: null },
+    acct: { mode: 'half', end: null },   // 账户盘点：半年 / 年度，end 为当前展示的最后一期
     settingsLedgerType: 'personal',
     rating: 0,
     loading: false
@@ -515,9 +517,10 @@ const App = {
     this.state.loading = true;
     this._loadFailed = false;
     try {
-      const [ledgers, categories, records, budgets, templates, bills] = await Promise.all([
+      const [ledgers, categories, records, budgets, templates, bills, accounts] = await Promise.all([
         Store.list('ledgers'), Store.list('categories'), Store.list('records'), Store.list('budgets'), Store.list('templates'),
-        Store.listBills().catch(e => { console.warn('待办账单加载失败（不影响账册）', e); return []; })
+        Store.listBills().catch(e => { console.warn('待办账单加载失败（不影响账册）', e); return []; }),
+        Store.listAccounts().catch(e => { console.warn('账户盘点加载失败（不影响账册）', e); return []; })
       ]);
       let changed = false;
       if (!ledgers.length) {
@@ -674,6 +677,7 @@ const App = {
       this.state.budgets = budgets;
       this.state.templates = templates;
       this.state.bills = bills || [];
+      this.state.accounts = accounts || [];
       this.checkListColumns();
       this._cacheSnapshot();
       if (!this.state.currentLedgerId || !ledgers.find(l => l.id === this.state.currentLedgerId)) {
@@ -737,6 +741,7 @@ const App = {
         ledgers: this.state.ledgers, categories: this.state.categories,
         records: lightRecords, budgets: this.state.budgets, templates: this.state.templates,
         bills: this.state.bills,
+        accounts: this.state.accounts,
         currentLedgerId: this.state.currentLedgerId
       };
       localStorage.setItem(key, JSON.stringify(snap));
@@ -764,6 +769,7 @@ const App = {
       this.state.budgets = s.budgets || [];
       this.state.templates = s.templates || [];
       this.state.bills = s.bills || [];
+      this.state.accounts = s.accounts || [];
       const valid = s.currentLedgerId && this.state.ledgers.some(l => l.id === s.currentLedgerId);
       this.state.currentLedgerId = valid ? s.currentLedgerId : (this.state.ledgers[0] && this.state.ledgers[0].id) || null;
       this.renderChrome();
@@ -932,6 +938,30 @@ const App = {
     return this.recsOf(ledgerId)
       .filter(r => monthOf(r.date) === month && r.category === category && r.sub === sub)
       .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  },
+  /* 大类本月支出（不含收入） */
+  catMonthUsed(ledgerId, category, month) {
+    return this.recsOf(ledgerId)
+      .filter(r => monthOf(r.date) === month && r.category === category && (r.kind || this.kindOf(ledgerId, category)) !== 'income')
+      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  },
+  /* 大类月预算：优先取大类自身的月预算，未设置时用小类月预算合计 */
+  budgetCatMonthly(ledgerId, catName) {
+    const c = this.catByName(ledgerId, catName);
+    if (!c) return 0;
+    const own = this.budgetOf(ledgerId, catName, '');
+    const ownV = own ? Number(own.amount) || 0 : 0;
+    if (ownV > 0) return ownV;
+    return (c.subs || []).reduce((s, sub) => {
+      const b = this.budgetOf(ledgerId, catName, sub);
+      return s + (b ? Number(b.amount) || 0 : 0);
+    }, 0);
+  },
+  /* 全账本月预算合计（收入类目不参与预算） */
+  budgetMonthlyPlan(ledgerId) {
+    return this.catsOf(ledgerId)
+      .filter(c => c.kind !== 'income')
+      .reduce((s, c) => s + this.budgetCatMonthly(ledgerId, c.name), 0);
   },
 
   /* ---------- 月度汇总卡片 ---------- */
@@ -2130,7 +2160,7 @@ const App = {
     } else if (route === 'stats') {
       eyebrow = 'ANALYTICS · ' + (this.state.stats && this.state.stats.month ? this.state.stats.month.replace('-', '.') : month.replace('-', '.'));
       title = '统计';
-      sub = '周期汇总、分类占比与收支趋势';
+      sub = '账单复盘、大类排行与账户盘点';
     } else if (route === 'settings') {
       eyebrow = 'PREFERENCES · WORKSPACE';
       title = '设置';
@@ -2970,7 +3000,7 @@ const App = {
             </div>
             <div class="wish-imgbox" data-act="img" title="${imgs.length ? '点击查看大图' : (r._imgLoaded === true ? '点击添加图片' : '图片加载中')}">
               ${imgs.length
-                ? '<img src="' + esc(this.thumbUrl(imgs[0], 200)) + '" data-full="' + esc(imgs[0]) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '')
+                ? '<img src="' + esc(this.cardThumbOf(imgs[0]) || imgs[0]) + '" alt="" loading="lazy" decoding="async">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '')
                 : (r._imgLoaded === true
                     ? '<span class="wi-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.7l1.4-2h6.8l1.4 2h1.7A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/><circle cx="12" cy="12.5" r="3.2"/></svg>添加图片</span>'
                     : '<span class="wi-loading"><i></i></span>')}
@@ -2981,7 +3011,7 @@ const App = {
         </div>
       </div>`;
     }).join('');
-    this.bindThumbImgs(grid);
+    this.cacheWishThumbs(items);
 
     grid.querySelectorAll('.wish-card').forEach(card => {
       const rid = card.dataset.wid;
@@ -3028,6 +3058,80 @@ const App = {
     const one = r.image || r.image_url || r.img || '';
     return typeof one === 'string' && one.trim() ? [one.trim()] : [];
   },
+  /* 卡片小图本地缓存：把看过的链接图压成 176px 的 dataURL 存在 localStorage，
+     下次打开（包括 Ctrl+F5 强刷）直接出图，不用再请求原站。图床不允许跨域时自动跳过。 */
+  _thumbStoreKey: 'fin_card_thumbs_v1',
+  loadThumbs() {
+    if (this._thumbs) return this._thumbs;
+    try { this._thumbs = JSON.parse(localStorage.getItem(this._thumbStoreKey) || '{}') || {}; }
+    catch (e) { this._thumbs = {}; }
+    return this._thumbs;
+  },
+  saveThumbs() {
+    try {
+      const t = this._thumbs || {};
+      const keys = Object.keys(t);
+      if (keys.length > 240) keys.slice(0, keys.length - 240).forEach(k => { delete t[k]; });
+      localStorage.setItem(this._thumbStoreKey, JSON.stringify(t));
+    } catch (e) {
+      // 配额超限：丢掉一半重试一次，失败就放弃缓存
+      try {
+        const t = this._thumbs || {};
+        Object.keys(t).slice(0, Math.ceil(Object.keys(t).length / 2)).forEach(k => { delete t[k]; });
+        localStorage.setItem(this._thumbStoreKey, JSON.stringify(t));
+      } catch (e2) { /* ignore */ }
+    }
+  },
+  cardThumbOf(src) {
+    if (!src || !/^https?:\/\//i.test(src)) return '';
+    const t = this.loadThumbs();
+    return t && t[src] ? t[src] : '';
+  },
+  async cacheCardThumb(src) {
+    if (!src || !/^https?:\/\//i.test(src) || this.cardThumbOf(src)) return;
+    this._thumbJobs = this._thumbJobs || new Set();
+    if (this._thumbJobs.has(src)) return;
+    this._thumbJobs.add(src);
+    try {
+      const resp = await fetch(src, { mode: 'cors', credentials: 'omit' });
+      if (!resp.ok) return;
+      const blob = await resp.blob();
+      let img = null, objUrl = '';
+      if (window.createImageBitmap) {
+        img = await createImageBitmap(blob);
+      } else {
+        objUrl = URL.createObjectURL(blob);
+        img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = objUrl; });
+      }
+      const S = 176;
+      const c = document.createElement('canvas');
+      c.width = c.height = S;
+      const g = c.getContext('2d');
+      const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight;
+      if (!w || !h) return;
+      const scale = Math.max(S / w, S / h);
+      const dw = w * scale, dh = h * scale;
+      g.drawImage(img, (S - dw) / 2, (S - dh) / 2, dw, dh);
+      if (img.close) img.close();
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      const data = c.toDataURL('image/jpeg', 0.72);
+      if (data && data.length < 60000) { this.loadThumbs()[src] = data; this.saveThumbs(); }
+    } catch (e) { /* 跨域或解码失败：保持直接用原图 */ }
+    finally { this._thumbJobs.delete(src); }
+  },
+  cacheWishThumbs(recs) {
+    const todo = [];
+    (recs || []).forEach(r => {
+      const src = (this.recImages(r)[0] || '');
+      if (src && /^https?:\/\//i.test(src) && !this.cardThumbOf(src) && todo.indexOf(src) < 0) todo.push(src);
+    });
+    let i = 0;
+    const step = () => {
+      if (i >= todo.length || i >= 30) return;
+      this.cacheCardThumb(todo[i++]).then(() => { if (i < todo.length && i < 30) setTimeout(step, 80); });
+    };
+    step();
+  },
   /* 卡片只要 88px 的小图，没必要下几 MB 原图：
      按常见图床的缩放规则把地址换成 200px 缩略图，认不出的图床原样返回。
      点开大图仍用原链接，清晰度不受影响。 */
@@ -3061,14 +3165,6 @@ const App = {
       }
       return src;
     } catch (e) { return src; }
-  },
-  /* 缩略图地址不被图床接受（404/403）时，自动退回原图，保证不会变空白 */
-  bindThumbImgs(root) {
-    (root || document).querySelectorAll('.wish-imgbox img[data-full]').forEach(img => {
-      if (img._fbBound) return;
-      img._fbBound = true;
-      img.onerror = () => { img.onerror = null; img.src = img.dataset.full; };
-    });
   },
   /* 图片按需加载：records 列表查询已排除 images（base64 单张 60–120KB），
      只有真的要展示图片的地方（好物仓库、编辑弹窗、大图灯箱）才补一次，按记录标记 _imgLoaded。
@@ -3114,10 +3210,10 @@ const App = {
       if (!rec || !box) return;
       const imgs = this.recImages(rec);
       if (!imgs.length) return;
+      const src = this.cardThumbOf(imgs[0]) || imgs[0];
       const cur = box.querySelector('img');
-      if (cur && cur.dataset.full === imgs[0]) return;
-      box.innerHTML = '<img src="' + esc(this.thumbUrl(imgs[0], 200)) + '" data-full="' + esc(imgs[0]) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '');
-      this.bindThumbImgs(box);
+      if (cur && cur.getAttribute('src') === src) return;
+      box.innerHTML = '<img src="' + esc(src) + '" alt="" loading="lazy" decoding="async">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '');
       box.title = '点击查看大图';
     });
   },
@@ -3155,8 +3251,8 @@ const App = {
     rec.images = next;
     const box = document.querySelector('.wish-card[data-wid="' + rid + '"] [data-act="img"]');
     if (box) {
-      box.innerHTML = '<img src="' + esc(this.thumbUrl(next[0], 200)) + '" data-full="' + esc(next[0]) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' + (next.length > 1 ? '<span class="wi-cnt">1/' + next.length + '</span>' : '');
-      this.bindThumbImgs(box);
+      box.innerHTML = '<img src="' + esc(this.cardThumbOf(next[0]) || next[0]) + '" alt="" loading="lazy" decoding="async">' + (next.length > 1 ? '<span class="wi-cnt">1/' + next.length + '</span>' : '');
+      this.cacheCardThumb(next[0]);
       box.title = '点击查看大图';
     }
     this.toast('已添加 ' + added.length + ' 张图片', 'ok');
@@ -3470,6 +3566,24 @@ const App = {
     pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8)) + 'px';
     pop.style.top = Math.min(r.bottom + 6, Math.max(8, window.innerHeight - ph - 10)) + 'px';
   },
+  /* 小类总结浮层：优先放方块右侧，右侧放不下放左侧，避免盖住方块本身 */
+  _placeSubPop(pop, anchor) {
+    const gap = 12, pad = 8;
+    const r = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = null, top = null;
+    if (r.right + gap + pw + pad <= vw) left = r.right + gap;
+    else if (r.left - gap - pw - pad >= 0) left = r.left - gap - pw;
+    if (left !== null) {
+      top = r.top + r.height / 2 - ph / 2;
+    } else {
+      left = Math.max(pad, Math.min(r.left, vw - pw - pad));
+      top = r.top - gap - ph >= pad ? r.top - gap - ph : r.bottom + gap;
+    }
+    pop.style.left = Math.round(Math.max(pad, Math.min(left, vw - pw - pad))) + 'px';
+    pop.style.top = Math.round(Math.max(pad, Math.min(top, vh - ph - pad))) + 'px';
+  },
   _bindWishPopOut(pop, anchor) {
     this._wpOut = e => { if (!pop.contains(e.target) && !anchor.contains(e.target)) this.closeWishPop(); };
     this._wpKey = e => { if (e.key === 'Escape') this.closeWishPop(); };
@@ -3486,17 +3600,92 @@ const App = {
   },
 
   /* ---------- 视图：统计 ---------- */
+  _shiftMonth(ym, delta) {
+    const [y, m] = String(ym).split('-').map(Number);
+    const d = new Date(y, (m - 1) + delta, 1);
+    return d.getFullYear() + '-' + String(d.getMonth() + 1).padStart(2, '0');
+  },
+  _monthLabel(ym) {
+    const [y, m] = String(ym).split('-').map(Number);
+    return y + '年' + m + '月';
+  },
+  /* 顶部筛选条：Tab + 账本范围 + 周期（账户盘点 Tab 只保留范围） */
+  _statsFilterHTML(tabs) {
+    const st = this.state.stats;
+    const nowYear = new Date().getFullYear();
+    return `<div class="card stats-toolbar">
+      <div class="stats-toolbar-top">${tabs}</div>
+      <div class="filter-bar stats-filters">
+        <div class="field"><label>账本范围</label>
+          <select id="st-scope">
+            <option value="ledger" ${st.scope === 'ledger' ? 'selected' : ''}>当前账本</option>
+            <option value="all" ${st.scope === 'all' ? 'selected' : ''}>全部账本</option>
+          </select>
+        </div>
+        ${st.tab === 'analysis' ? `
+        <div class="field"><label>周期</label>
+          <select id="st-period">
+            <option value="month" ${st.period === 'month' ? 'selected' : ''}>月度</option>
+            <option value="year" ${st.period === 'year' ? 'selected' : ''}>年度</option>
+          </select>
+        </div>
+        <div class="field">${st.period === 'month'
+          ? '<label>月份</label><input type="text" id="st-month" class="cal-input" readonly placeholder="选择月份" value="' + st.month + '" data-month="' + st.month + '" data-cal-mode="month">'
+          : '<label>年份</label><input type="text" id="st-year" class="cal-input" readonly placeholder="选择年份" value="' + st.year + '" data-year="' + st.year + '" data-cal-mode="year">'}</div>` : ''}
+      </div>
+    </div>`;
+  },
+  _bindStatsFilters(el) {
+    const st = this.state.stats;
+    const nowYear = new Date().getFullYear();
+    el.querySelectorAll('[data-sttab]').forEach(b => {
+      b.onclick = () => { st.tab = b.dataset.sttab; st.openCat = null; this.closeWishPop(); this.renderStats(); };
+    });
+    const sc = el.querySelector('#st-scope');
+    if (sc) sc.onchange = e => { st.scope = e.target.value; this.renderStats(); };
+    const pe = el.querySelector('#st-period');
+    if (pe) pe.onchange = e => { st.period = e.target.value; this.renderStats(); };
+    const mi = el.querySelector('#st-month'), yi = el.querySelector('#st-year');
+    if (mi) {
+      mi.onclick = () => this.openCalendar(mi, 'month');
+      mi.onchange = e => { st.month = e.target.value || st.month; this.renderStats(); };
+    }
+    if (yi) {
+      yi.onclick = () => this.openCalendar(yi, 'year');
+      yi.onchange = e => { st.year = String(Math.max(2000, Math.min(2100, Number(e.target.value) || nowYear))); this.renderStats(); };
+    }
+  },
+
   renderStats() {
     const el = document.getElementById('view-stats');
     const st = this.state.stats;
+    if (!st.tab) st.tab = 'analysis';
     const scopeLedgerId = st.scope === 'all' ? null : this.state.currentLedgerId;
     const recs = this.state.records.filter(r => (!scopeLedgerId || r.ledger_id === scopeLedgerId));
+    const kindOfRec = r => r.kind || (scopeLedgerId ? this.kindOf(scopeLedgerId, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
+
+    const tabs = `<div class="seg stats-tabseg">
+      <button type="button" data-sttab="analysis" class="${st.tab === 'analysis' ? 'on' : ''}">收支分析</button>
+      <button type="button" data-sttab="acct" class="${st.tab === 'acct' ? 'on' : ''}">账户盘点</button>
+    </div>`;
+
+    if (st.tab === 'acct') {
+      el.innerHTML = this.pageHeadHTML('stats') + this._statsFilterHTML(tabs) + this._acctViewHTML();
+      this._bindStatsFilters(el);
+      this._bindAcct(el);
+      this.enhanceSelects(el);
+      return;
+    }
+
     const period = st.period === 'month' ? st.month : st.year;
     const inPeriod = recs.filter(r => st.period === 'month' ? monthOf(r.date) === period : yearOf(r.date) === period);
-    const kindOfRec = r => r.kind || (scopeLedgerId ? this.kindOf(scopeLedgerId, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
+    const prevPeriod = st.period === 'month' ? this._shiftMonth(st.month, -1) : String(Number(st.year) - 1);
+    const inPrev = recs.filter(r => st.period === 'month' ? monthOf(r.date) === prevPeriod : yearOf(r.date) === prevPeriod);
 
     let income = 0, expense = 0;
     inPeriod.forEach(r => { const v = Number(r.amount) || 0; if (kindOfRec(r) === 'income') income += v; else expense += v; });
+    const expenseRecs = inPeriod.filter(r => kindOfRec(r) !== 'income');
+    const prevExpenseRecs = inPrev.filter(r => kindOfRec(r) !== 'income');
 
     // 分类占比
     const byCat = {};
@@ -3520,7 +3709,6 @@ const App = {
         if (kindOfRec(r) === 'income') incSeries[d] += v; else expSeries[d] += v;
       });
     } else {
-      const y = st.year;
       labels = Array.from({ length: 12 }, (_, i) => (i + 1) + '月');
       incSeries = new Array(12).fill(0); expSeries = new Array(12).fill(0);
       inPeriod.forEach(r => {
@@ -3530,113 +3718,219 @@ const App = {
       });
     }
 
-    // 小类明细
-    const lid = scopeLedgerId || this.state.currentLedgerId;
-    const cats = this.catsOf(lid);
-    if (!cats.find(c => c.name === st.cat)) st.cat = (cats.find(c => c.name === '日常支出') || cats[0] || { name: '' }).name;
-    const catObj = this.catByName(lid, st.cat);
-    const subRows = ((catObj && catObj.subs) || []).map(sub => {
-      const used = inPeriod.filter(r => r.category === st.cat && r.sub === sub)
-        .reduce((s, r) => s + (Number(r.amount) || 0), 0);
-      const b = this.budgetOf(lid, st.cat, sub);
-      const limit = b ? Number(b.amount) || 0 : 0;
-      const pct = limit > 0 ? used / limit : 0;
-      return { sub, used, limit, pct };
-    }).sort((a, b) => b.used - a.used);
-    const subMax = Math.max(...subRows.map(r => r.used), 1);
+    // 大类 / 小类支出（按金额从高到低）
+    const catMap = {};
+    const ensureCat = name => catMap[name] || (catMap[name] = { name, amount: 0, prev: 0, subs: {} });
+    const ensureSub = (c, name) => c.subs[name] || (c.subs[name] = { name, amount: 0, prev: 0 });
+    expenseRecs.forEach(r => {
+      const v = Number(r.amount) || 0;
+      const c = ensureCat(r.category || '未分类');
+      c.amount += v;
+      ensureSub(c, r.sub || '其他').amount += v;
+    });
+    prevExpenseRecs.forEach(r => {
+      const v = Number(r.amount) || 0;
+      const c = ensureCat(r.category || '未分类');
+      c.prev += v;
+      ensureSub(c, r.sub || '其他').prev += v;
+    });
+    const cats = Object.values(catMap)
+      .map(c => ({ ...c, emoji: catEmoji(c.name), subs: Object.values(c.subs).filter(s => s.amount > 0 || s.prev > 0).sort((a, b) => b.amount - a.amount) }))
+      .filter(c => c.amount > 0 || c.prev > 0)
+      .sort((a, b) => b.amount - a.amount);
+    const maxCat = (cats[0] && cats[0].amount) || 1;
 
-    const nowYear = new Date().getFullYear();
+    // 预算：月度看关注类目月度规划合计，年度看年度总控
+    const leds = scopeLedgerId ? [scopeLedgerId] : this.state.ledgers.map(l => l.id);
+    const monthLimit = this.state.budgets.filter(b => leds.includes(b.ledger_id) && !isBudgetMeta(b) && Number(b.amount) > 0)
+      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
+    const annualLimit = this.state.budgets.filter(b => leds.includes(b.ledger_id) && b.category === BUDGET_ANNUAL && String(b.sub) === String(st.year))
+      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
+    const limit = st.period === 'month' ? monthLimit : annualLimit;
 
-    el.innerHTML = this.pageHeadHTML('stats') + `
-      <div class="card">
-        <div class="card-head">
-          <div>
-            <div class="card-title">收支汇总</div>
-            <div class="card-sub">按周期查看收支汇总、分类占比与趋势</div>
-          </div>
-        </div>
-        <div class="filter-bar">
-          <div class="field"><label>账本范围</label>
-            <select id="st-scope">
-              <option value="ledger" ${st.scope === 'ledger' ? 'selected' : ''}>当前账本</option>
-              <option value="all" ${st.scope === 'all' ? 'selected' : ''}>全部账本</option>
-            </select>
-          </div>
-          <div class="field"><label>周期</label>
-            <select id="st-period">
-              <option value="month" ${st.period === 'month' ? 'selected' : ''}>月度</option>
-              <option value="year" ${st.period === 'year' ? 'selected' : ''}>年度</option>
-            </select>
-          </div>
-          <div class="field">${st.period === 'month'
-            ? '<label>月份</label><input type="text" id="st-month" class="cal-input" readonly placeholder="选择月份" value="' + st.month + '" data-month="' + st.month + '" data-cal-mode="month">'
-            : '<label>年份</label><input type="text" id="st-year" class="cal-input" readonly placeholder="选择年份" value="' + st.year + '" data-year="' + st.year + '" data-cal-mode="year">'}</div>
-        </div>
-      </div>
+    // 文字复盘：月度看日均/环比，年度看月均/最高月/同比
+    const isMonth = st.period === 'month';
+    const reviewCats = cats;
+    const topCat = cats[0] || null;
+    const topSub = topCat && topCat.subs[0] ? topCat.subs[0] : null;
+    let inc = null, dec = null;
+    cats.forEach(c => c.subs.forEach(s => {
+      const d = s.amount - s.prev;
+      if (d > 0 && (!inc || d > inc.d)) inc = { cat: c.name, sub: s.name, d, amount: s.amount, prev: s.prev };
+      if (d < 0 && (!dec || d < dec.d)) dec = { cat: c.name, sub: s.name, d, amount: s.amount, prev: s.prev };
+    }));
+    const hasPrev = inPrev.length > 0;
+    const periodTitle = isMonth ? this._monthLabel(st.month) : st.year + '年';
+    const prevLabel = isMonth ? this._monthLabel(prevPeriod) : prevPeriod + '年';
+    const [py, pm] = isMonth ? st.month.split('-').map(Number) : [Number(st.year), 12];
+    const daysInMonth = isMonth ? new Date(py, pm, 0).getDate() : 0;
+    const expenseCount = expenseRecs.length;
+    const dailyAvg = isMonth ? expense / Math.max(1, daysInMonth) : 0;
+    const nowDate = new Date();
+    const elapsedMonths = isMonth ? 0 : (Number(st.year) === nowDate.getFullYear() ? nowDate.getMonth() + 1 : 12);
+    const monthlyAvg = isMonth ? 0 : expense / Math.max(1, elapsedMonths);
+    let bestMonth = null, activeMonths = 0;
+    if (!isMonth) {
+      const byMonth = {};
+      expenseRecs.forEach(r => { const k = monthOf(r.date); byMonth[k] = (byMonth[k] || 0) + (Number(r.amount) || 0); });
+      const entries = Object.entries(byMonth).sort((a, b) => b[1] - a[1]);
+      activeMonths = entries.length;
+      if (entries.length) bestMonth = { key: entries[0][0], amount: entries[0][1] };
+    }
+    const savingRate = income > 0 ? (income - expense) / income * 100 : null;
+    const periodWord = isMonth ? '本月' : '全年';
+    const compareWord = isMonth ? '上月' : '上年';
+    const nextWord = isMonth ? '下个月' : '明年';
+    let sumBudget, sumTop, sumChange, sumExtra;
+    if (limit > 0) {
+      const remain = limit - expense;
+      sumBudget = `${periodWord}预算是 ${fmtMoney(limit)}，实际花费 ${fmtMoney(expense)}，${remain >= 0 ? '结余' : '超支'}了 ${fmtMoney(Math.abs(remain))}。`;
+    } else {
+      sumBudget = `${periodWord}还没有设置预算，实际花费 ${fmtMoney(expense)}。`;
+    }
+    if (topCat) {
+      const subTxt = topSub ? `，其中【${esc(topSub.name)}】${fmtMoney(topSub.amount)}` : '';
+      sumTop = `梳理下来发现，${periodWord}花钱最多的地方是【${esc(topCat.name)}】${subTxt}，占${periodWord}总支出的 ${expense ? (topCat.amount / expense * 100).toFixed(1) : 0}%。`;
+    } else {
+      sumTop = '本期还没有支出记录，先记几笔再来复盘吧。';
+    }
+    if (hasPrev && inc) {
+      const pct = inc.prev > 0 ? '（+' + (inc.d / inc.prev * 100).toFixed(0) + '%）' : '';
+      sumChange = `变化最明显的是「${esc(inc.cat)} · ${esc(inc.sub)}」，较${compareWord}多花了 ${fmtMoney(inc.d)}${pct}，${nextWord}可以优先关注这一项。`;
+    } else if (hasPrev && dec) {
+      sumChange = `整体支出较${compareWord}减少 ${fmtMoney(Math.abs(dec.d))}，主要是「${esc(dec.cat)} · ${esc(dec.sub)}」降了下来，保持这个节奏就好。`;
+    } else if (hasPrev) {
+      sumChange = `本期各类目支出与${compareWord}基本持平，继续保持。`;
+    } else {
+      sumChange = `这是第一份复盘，先作为基线；${nextWord}开始会自动对比变化。`;
+    }
+    if (isMonth) {
+      sumExtra = `本月共 ${expenseCount} 笔支出，${daysInMonth} 天日均 ${fmtMoney(dailyAvg)}。`;
+    } else {
+      sumExtra = bestMonth
+        ? `全年共 ${expenseCount} 笔支出，月均 ${fmtMoney(monthlyAvg)}；最高是 ${Number(bestMonth.key.slice(5))} 月（${fmtMoney(bestMonth.amount)}），有支出的月份 ${activeMonths} 个。`
+        : '全年暂无支出记录。';
+    }
 
-      <div class="grid grid-4" style="margin-bottom:20px">
+    const openCat = st.openCat === null ? ((cats[0] && cats[0].name) || '') : st.openCat;
+
+    el.innerHTML = this.pageHeadHTML('stats') + this._statsFilterHTML(tabs) + `
+      <div class="grid grid-4 stats-kpis">
         <div class="stat-card"><div class="stat-label">${st.period === 'month' ? '本月' : '本年'}总收入</div><div class="stat-value income">${fmtMoney(income)}</div></div>
         <div class="stat-card"><div class="stat-label">${st.period === 'month' ? '本月' : '本年'}总支出</div><div class="stat-value expense">${fmtMoney(expense)}</div></div>
         <div class="stat-card"><div class="stat-label">结余</div><div class="stat-value" style="color:${income - expense >= 0 ? 'var(--purple)' : 'var(--danger)'}">${fmtMoney(income - expense)}</div></div>
         <div class="stat-card"><div class="stat-label">记录数</div><div class="stat-value">${inPeriod.length}</div></div>
       </div>
 
-      <div class="grid grid-2" style="margin-bottom:20px">
-        <div class="card">
-          <div class="card-head">
-            <div><div class="card-title">分类占比</div><div class="card-sub">${st.pie === 'expense' ? '支出' : '收入'}按大类划分</div></div>
-            <select id="st-pie" style="height:34px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:#fff">
-              <option value="expense" ${st.pie === 'expense' ? 'selected' : ''}>支出</option>
-              <option value="income" ${st.pie === 'income' ? 'selected' : ''}>收入</option>
-            </select>
+      <div class="stats-layout">
+        <aside class="stats-charts">
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">分类占比</div><div class="card-sub">${st.pie === 'expense' ? '支出' : '收入'}按大类划分</div></div>
+              <select id="st-pie" class="stats-mini-select">
+                <option value="expense" ${st.pie === 'expense' ? 'selected' : ''}>支出</option>
+                <option value="income" ${st.pie === 'income' ? 'selected' : ''}>收入</option>
+              </select>
+            </div>
+            <div class="chart-box chart-box-sm"><canvas id="pie-canvas" height="190"></canvas></div>
+            <div class="chart-legend chart-legend-sm">
+              ${pieItems.map(i => '<button type="button" class="legend-item legend-click" data-legend-cat="' + esc(i.label) + '" data-kind="' + st.pie + '" title="查看明细"><span class="legend-dot" style="background:' + i.color + '"></span>' + esc(i.label) + ' <span class="val">' + fmtMoney(i.value, { plain: true }) + '</span></button>').join('') || '<span class="chart-empty">暂无数据</span>'}
+            </div>
           </div>
-          <div class="chart-box"><canvas id="pie-canvas" height="240"></canvas></div>
-          <div class="chart-legend">
-            ${pieItems.map(i => '<div class="legend-item"><span class="legend-dot" style="background:' + i.color + '"></span>' + esc(i.label) + ' <span class="val">' + fmtMoney(i.value, { plain: true }) + '</span></div>').join('') || '<span style="font-size:12.5px;color:var(--muted)">暂无数据</span>'}
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">收支趋势</div><div class="card-sub">${st.period === 'month' ? '按日' : '按月'}对比</div></div>
+            </div>
+            <div class="chart-box chart-box-sm"><canvas id="line-canvas" height="180"></canvas></div>
+            <div class="chart-legend chart-legend-sm">
+              <div class="legend-item"><span class="legend-dot" style="background:#7C8C72"></span>收入</div>
+              <div class="legend-item"><span class="legend-dot" style="background:#A5824C"></span>支出</div>
+            </div>
           </div>
-        </div>
-        <div class="card">
-          <div class="card-head">
-            <div><div class="card-title">收支趋势</div><div class="card-sub">${st.period === 'month' ? '按日' : '按月'}对比</div></div>
-          </div>
-          <div class="chart-box"><canvas id="line-canvas" height="240"></canvas></div>
-          <div class="chart-legend">
-            <div class="legend-item"><span class="legend-dot" style="background:#7C8C72"></span>收入</div>
-            <div class="legend-item"><span class="legend-dot" style="background:#A5824C"></span>支出</div>
-          </div>
-        </div>
-      </div>
+        </aside>
 
-      <div class="card">
-        <div class="card-head">
-          <div><div class="card-title">${esc(st.cat)} · 小类消费情况</div><div class="card-sub">${st.period === 'month' ? st.month : st.year}${st.scope === 'all' ? ' · 全部账本' : ''}</div></div>
-          <select id="st-cat" style="height:34px;border:1px solid var(--line);border-radius:9px;padding:0 10px;background:#fff">
-            ${cats.map(c => '<option value="' + esc(c.name) + '" ' + (st.cat === c.name ? 'selected' : '') + '>' + esc(c.name) + '</option>').join('')}
-          </select>
-        </div>
-        <div class="mini-bars">
-          ${subRows.map(r => `
-            <div class="mini-bar-row">
-              <div class="mini-bar-top"><span>${esc(r.sub)} ${r.limit ? '<span style="color:var(--muted);font-weight:500">/ 限额 ' + fmtMoney(r.limit, { plain: true }) + '</span>' : ''}</span><b>${fmtMoney(r.used, { plain: true })}</b></div>
-              <div class="mini-bar"><div class="mini-bar-fill" style="width:${Math.min(100, r.used / subMax * 100)}%;${r.limit ? (r.pct > 1 ? 'background:var(--danger)' : r.pct >= .7 ? 'background:var(--warn)' : '') : ''}"></div></div>
-            </div>`).join('') || '<div class="empty"><p>该大类下暂无小类</p></div>'}
+        <div class="stats-main">
+          <div class="card review-card">
+            <div class="review-head">
+              <div class="review-title">📒【${periodTitle}】${isMonth ? '月度' : '年度'}账单复盘</div>
+              <span class="review-badge ${isMonth ? 'month' : 'year'}">${isMonth ? 'MONTHLY' : 'YEARLY'}</span>
+            </div>
+            <div class="review-scope">统计范围：${periodTitle} · 对比 ${prevLabel}</div>
+            <div class="review-kpis">
+              <div class="review-kpi"><span>💰 总收入</span><b>${fmtMoney(income)}</b></div>
+              <div class="review-kpi"><span>💸 总支出</span><b>${fmtMoney(expense)}</b></div>
+              <div class="review-kpi"><span>${isMonth ? '📅 日均支出' : '📅 月均支出'}</span><b>${fmtMoney(isMonth ? dailyAvg : monthlyAvg)}</b></div>
+              <div class="review-kpi"><span>🏦 结余率</span><b>${savingRate === null ? '—' : savingRate.toFixed(1) + '%'}</b></div>
+            </div>
+            <div class="review-sep">——— 各大项支出 ———</div>
+            <div class="review-cats">
+              ${reviewCats.map(c => `<div class="review-cat"><span>${c.emoji} ${esc(c.name)}</span><b>${fmtMoney(c.amount)}</b></div>`).join('') || '<div class="review-empty">本期暂无支出</div>'}
+            </div>
+            <div class="review-sep">——— 复盘小结 ———</div>
+            <p class="review-sum">${sumBudget}</p>
+            <p class="review-sum">${sumExtra}</p>
+            <p class="review-sum">${sumTop}</p>
+            <p class="review-sum">${sumChange}</p>
+          </div>
+
+          <div class="card">
+            <div class="card-head">
+              <div><div class="card-title">大类支出排行</div><div class="card-sub">按金额从高到低 · 点击大类展开小类，悬停小类看总结</div></div>
+            </div>
+            <div class="cat-list">
+              ${cats.map(c => {
+                const share = expense ? (c.amount / expense * 100) : 0;
+                const delta = c.amount - c.prev;
+                const isOpen = openCat === c.name;
+                return `<div class="cat-item ${isOpen ? 'open' : ''}">
+                  <button type="button" class="cat-row" data-cat-toggle="${esc(c.name)}" aria-expanded="${isOpen}">
+                    <span class="cat-emoji">${c.emoji}</span>
+                    <span class="cat-main">
+                      <span class="cat-name-line"><b>${esc(c.name)}</b><span class="cat-share">${share.toFixed(1)}%</span></span>
+                      <span class="cat-bar"><i style="width:${Math.max(2, c.amount / maxCat * 100)}%"></i></span>
+                    </span>
+                    <span class="cat-right">
+                      <b class="cat-amount">${fmtMoney(c.amount, { plain: true })}</b>
+                      <span class="cat-delta ${delta > 0 ? 'up' : delta < 0 ? 'down' : ''}">${hasPrev ? (Math.abs(delta) < 0.005 ? '—' : (delta >= 0 ? '+' : '-') + fmtMoney(Math.abs(delta), { plain: true })) : '—'}</span>
+                    </span>
+                    <svg class="cat-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+                  </button>
+                  <div class="cat-subs" ${isOpen ? '' : 'hidden'}>
+                    ${c.subs.map(s => `<button type="button" class="sub-tile" data-cat="${esc(c.name)}" data-sub="${esc(s.name)}" title="点击查看账单明细">
+                      <span class="st-name">${subEmoji(s.name) || c.emoji} ${esc(s.name)}</span>
+                      <b class="st-amt">${fmtMoney(s.amount, { plain: true })}</b>
+                      <span class="st-share">占本类 ${c.amount ? (s.amount / c.amount * 100).toFixed(0) : 0}%${hasPrev && s.prev ? ' · 较上期 ' + (s.amount - s.prev >= 0 ? '+' : '-') + fmtMoney(Math.abs(s.amount - s.prev), { plain: true }) : ''}</span>
+                    </button>`).join('') || '<div class="cat-empty">该大类下暂无小类支出</div>'}
+                  </div>
+                </div>`;
+              }).join('') || '<div class="empty"><p>本期暂无支出记录</p></div>'}
+            </div>
+          </div>
         </div>
       </div>`;
 
     // 绑定
-    el.querySelector('#st-scope').onchange = e => { st.scope = e.target.value; this.renderStats(); };
-    el.querySelector('#st-period').onchange = e => { st.period = e.target.value; this.renderStats(); };
-    const mi = el.querySelector('#st-month'), yi = el.querySelector('#st-year');
-    if (mi) {
-      mi.onclick = () => this.openCalendar(mi, 'month');
-      mi.onchange = e => { st.month = e.target.value || st.month; this.renderStats(); };
-    }
-    if (yi) {
-      yi.onclick = () => this.openCalendar(yi, 'year');
-      yi.onchange = e => { st.year = String(Math.max(2000, Math.min(2100, Number(e.target.value) || nowYear))); this.renderStats(); };
-    }
-    el.querySelector('#st-cat').onchange = e => { st.cat = e.target.value; this.renderStats(); };
+    this._bindStatsFilters(el);
     el.querySelector('#st-pie').onchange = e => { st.pie = e.target.value; this.renderStats(); };
+    el.querySelectorAll('[data-cat-toggle]').forEach(b => {
+      b.onclick = () => {
+        const n = b.dataset.catToggle;
+        st.openCat = (openCat === n ? '' : n);
+        this.renderStats();
+      };
+    });
+    el.querySelectorAll('.sub-tile').forEach(t => {
+      const cat = t.dataset.cat, sub = t.dataset.sub;
+      const show = () => this.openSubPop(cat, sub, t);
+      t.addEventListener('mouseenter', show);
+      t.addEventListener('focus', show);
+      t.addEventListener('mouseleave', () => this.closeWishPop());
+      t.addEventListener('blur', () => this.closeWishPop());
+      t.addEventListener('click', () => { this.closeWishPop(); this.openCatDrill(cat, sub); });
+    });
+    el.querySelectorAll('[data-legend-cat]').forEach(b => {
+      b.onclick = () => this.openCatDrill(b.dataset.legendCat, '', b.dataset.kind);
+    });
 
     Charts.donut(el.querySelector('#pie-canvas'), pieItems, { label: '合计', value: fmtMoney(pieTotal, { plain: true }) });
     Charts.line(el.querySelector('#line-canvas'), labels, [
@@ -3645,6 +3939,441 @@ const App = {
     ]);
     this.enhanceSelects(el);
   },
+
+  /* 分类下钻：弹窗列出该大类 / 小类在本期的账单 */
+  openCatDrill(cat, sub, kind) {
+    const st = this.state.stats;
+    const lid = st.scope === 'all' ? null : this.state.currentLedgerId;
+    const kindOfRec = r => r.kind || (lid ? this.kindOf(lid, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
+    const period = st.period === 'month' ? st.month : st.year;
+    const rows = this.state.records.filter(r => {
+      if (lid && r.ledger_id !== lid) return false;
+      if (st.period === 'month' ? monthOf(r.date) !== period : yearOf(r.date) !== period) return false;
+      if (kind && kindOfRec(r) !== kind) return false;
+      if (cat && r.category !== cat) return false;
+      if (sub && (r.sub || '') !== sub) return false;
+      return true;
+    }).sort((a, b) => (b.date || '').localeCompare(a.date || ''));
+    const total = rows.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const title = sub ? cat + ' · ' + sub : cat;
+    const m = this.openModal(`
+      <div class="modal-title">${catEmoji(cat)} ${esc(title)}<button class="icon-btn" style="display:flex" data-close>✕</button></div>
+      <div class="drill-sum"><span>${st.period === 'month' ? this._monthLabel(st.month) : st.year + '年'} · ${rows.length} 笔</span><b>${fmtMoney(total)}</b></div>
+      <div class="drill-list">
+        ${rows.map(r => `<button type="button" class="drill-row" data-rid="${r.id}" data-lid="${r.ledger_id}">
+          <span class="drill-date">${esc((r.date || '').slice(5))}</span>
+          <span class="drill-main"><b>${esc(r.sub || r.category || '未分类')}</b><em>${esc(r.note || r.remark || '')}</em></span>
+          <span class="drill-amt">${fmtMoney(r.amount)}</span>
+        </button>`).join('') || '<div class="empty"><p>该分类本期暂无账单</p></div>'}
+      </div>
+      <p class="drill-tip">点击任意一笔可打开编辑</p>
+    `, true);
+    m.querySelectorAll('.drill-row').forEach(b => {
+      b.onclick = () => {
+        const rid = b.dataset.rid, lid2 = b.dataset.lid;
+        this.closeModal();
+        this.openRecordEditor(rid, lid2);
+      };
+    });
+  },
+
+  /* 小类悬停总结：本期 / 上期 / 近 6 月平均 + TOP10 金额 */
+  openSubPop(cat, sub, anchor) {
+    this.closeWishPop();
+    const st = this.state.stats;
+    const lid = st.scope === 'all' ? null : this.state.currentLedgerId;
+    const kindOfRec = r => r.kind || (lid ? this.kindOf(lid, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
+    const all = this.state.records.filter(r => (!lid || r.ledger_id === lid) && kindOfRec(r) !== 'income' && r.category === cat && (r.sub || '') === (sub || ''));
+    const inCur = r => st.period === 'month' ? monthOf(r.date) === st.month : yearOf(r.date) === st.year;
+    const prevKey = st.period === 'month' ? this._shiftMonth(st.month, -1) : String(Number(st.year) - 1);
+    const inPrev = r => st.period === 'month' ? monthOf(r.date) === prevKey : yearOf(r.date) === prevKey;
+    const sum = arr => arr.reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const curTotal = sum(all.filter(inCur));
+    const prevTotal = sum(all.filter(inPrev));
+    const periodRecs = all.filter(inCur);
+    // 近 6 月平均：以当前选择的期间为终点往前推 6 个月
+    const avgEnd = st.period === 'month' ? st.month : st.year + '-12';
+    let avgSum = 0;
+    for (let i = 0; i < 6; i++) {
+      const m = this._shiftMonth(avgEnd, -i);
+      avgSum += sum(all.filter(r => monthOf(r.date) === m));
+    }
+    const top = periodRecs.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)).slice(0, 10);
+    const periodWord = st.period === 'month' ? '本月' : '本年';
+    const pop = document.createElement('div');
+    pop.className = 'wish-pop sub-pop';
+    pop.id = 'wish-pop';
+    pop.innerHTML = `
+      <div class="sp-head">${subEmoji(sub) || catEmoji(cat)} ${esc(sub || cat)}</div>
+      <div class="sp-kpis">
+        <div><span>${st.period === 'month' ? '本月' : '本年'}</span><b>${fmtMoney(curTotal)}</b></div>
+        <div><span>${st.period === 'month' ? '上月' : '上年'}</span><b>${fmtMoney(prevTotal)}</b></div>
+        <div><span>近6月平均</span><b>${fmtMoney(avgSum / 6)}</b></div>
+      </div>
+      <div class="sp-sub">TOP10 金额 · ${periodWord}</div>
+      <div class="sp-top">
+        ${top.map(r => `<div class="sp-row"><span class="sp-date">${esc((r.date || '').slice(5))}</span><span class="sp-note">${esc(r.note || r.remark || '')}</span><b>${fmtMoney(r.amount, { plain: true })}</b></div>`).join('') || `<div class="sp-empty">${periodWord}暂无记录</div>`}
+      </div>`;
+    document.body.appendChild(pop);
+    this._placeSubPop(pop, anchor);
+  },
+
+  /* ---------- 账户盘点 ---------- */
+  _acctCurrentKey(mode) {
+    const d = new Date();
+    if (mode === 'year') return String(d.getFullYear());
+    return d.getFullYear() + '-H' + (d.getMonth() < 6 ? '1' : '2');
+  },
+  _acctPrevKey(mode, key) {
+    if (mode === 'year') return String(Number(key) - 1);
+    const [y, h] = String(key).split('-H');
+    return h === '1' ? (Number(y) - 1) + '-H2' : y + '-H1';
+  },
+  _acctNextKey(mode, key) {
+    if (mode === 'year') return String(Number(key) + 1);
+    const [y, h] = String(key).split('-H');
+    return h === '1' ? y + '-H2' : (Number(y) + 1) + '-H1';
+  },
+  _acctLabel(mode, key) {
+    if (mode === 'year') return key + '年';
+    const [y, h] = String(key).split('-H');
+    return y + (h === '1' ? ' 上' : ' 下');
+  },
+  _acctPeriods(mode, end) {
+    const out = [end];
+    let k = end;
+    for (let i = 0; i < 3; i++) { k = this._acctPrevKey(mode, k); out.unshift(k); }
+    return out;
+  },
+  _acctNet(mode, key) {
+    const st = this.state.stats;
+    const lid = st.scope === 'all' ? null : this.state.currentLedgerId;
+    let rs = this.state.records.filter(r => !lid || r.ledger_id === lid);
+    if (mode === 'year') {
+      rs = rs.filter(r => yearOf(r.date) === key);
+    } else {
+      const [y, h] = String(key).split('-H');
+      const from = h === '1' ? 1 : 7, to = h === '1' ? 6 : 12;
+      rs = rs.filter(r => {
+        const mm = Number((r.date || '').slice(5, 7));
+        return yearOf(r.date) === y && mm >= from && mm <= to;
+      });
+    }
+    let income = 0, expense = 0;
+    rs.forEach(r => {
+      const v = Number(r.amount) || 0;
+      const k = r.kind || (lid ? this.kindOf(lid, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
+      if (k === 'income') income += v; else expense += v;
+    });
+    return { income, expense, net: income - expense };
+  },
+  _acctMetaOf(acc, period) {
+    return (acc && acc.meta && acc.meta[period]) || {};
+  },
+  _acctSummaryText(accounts, total, open, diff, checked, latest) {
+    if (!accounts.length) return '还没有账户。先添加账户，再录入本期余额、盘点日期和备注。';
+    const delta = total - open;
+    const pct = open ? delta / open * 100 : null;
+    const deltaTxt = open
+      ? `，较上期${delta >= 0 ? '增加' : '减少'} ${fmtMoney(Math.abs(delta))}${pct !== null ? '（' + (delta >= 0 ? '+' : '') + pct.toFixed(1) + '%）' : ''}`
+      : '';
+    const diffTxt = Math.abs(diff) < 1
+      ? '与记账推算基本一致。'
+      : `与记账推算差额 ${diff >= 0 ? '+' : '-'}${fmtMoney(Math.abs(diff), { plain: true })}，建议核对漏记、未入账或账户间转账。`;
+    return `本期共 ${accounts.length} 个账户，总资产 ${fmtMoney(total)}${deltaTxt}；已盘点 ${checked}/${accounts.length} 个${latest ? '，最近盘点 ' + latest : ''}。${diffTxt}`;
+  },
+  _acctViewHTML() {
+    const ac = this.state.acct;
+    if (!ac.end) ac.end = this._acctCurrentKey(ac.mode);
+    // 切换模式后旧 end 可能不是合法格式，重置为当前期
+    if (ac.mode === 'year' && String(ac.end).indexOf('-H') >= 0) ac.end = this._acctCurrentKey('year');
+    if (ac.mode !== 'year' && String(ac.end).indexOf('-H') < 0) ac.end = this._acctCurrentKey('half');
+    const period = ac.end;
+    const prevKey = this._acctPrevKey(ac.mode, period);
+    const accounts = (this.state.accounts || []).slice().sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0));
+    const curKey = this._acctCurrentKey(ac.mode);
+    const canNext = period !== curKey;
+    const fmtCell = v => { const n = Number(v); return n ? n.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : ''; };
+    const totalOf = key => accounts.reduce((s, a) => s + (Number((a.balances || {})[key]) || 0), 0);
+    const open = totalOf(prevKey), actual = totalOf(period);
+    const netInfo = this._acctNet(ac.mode, period);
+    const theory = open + netInfo.net;
+    const diff = actual - theory;
+    const delta = actual - open;
+    const deltaPct = open ? delta / open * 100 : null;
+    const checkedCount = accounts.filter(a => this._acctMetaOf(a, period).checked_at).length;
+    const latest = accounts.map(a => this._acctMetaOf(a, period).checked_at).filter(Boolean).sort().pop() || '';
+    const missingMeta = Store.missingCol('account_snapshots', 'meta');
+
+    return `<div class="card stats-acct-card">
+      <div class="card-head">
+        <div><div class="card-title">账户盘点</div><div class="card-sub">记录每个账户的期末余额、盘点日期与备注 · 自动汇总并与记账对账</div></div>
+        <button type="button" class="btn btn-primary" id="acct-add">＋ 添加账户</button>
+      </div>
+      ${Store.accountsMissing ? '<div class="acct-missing">云端尚未创建 account_snapshots 表，当前数据仅保存在本浏览器。请到「设置 → 云端同步」重新执行建表 SQL，完成后会自动迁移。</div>' : ''}
+      ${missingMeta ? '<div class="acct-missing">云端 account_snapshots 表还缺 meta 列，备注和盘点日期暂时只保存在本机。请在 Supabase 执行：<code>alter table public.account_snapshots add column if not exists meta jsonb not null default \'{}\'::jsonb;</code></div>' : ''}
+      <div class="acct-toolbar">
+        <div class="seg">
+          <button type="button" data-acct-mode="half" class="${ac.mode === 'half' ? 'on' : ''}">半年</button>
+          <button type="button" data-acct-mode="year" class="${ac.mode === 'year' ? 'on' : ''}">年度</button>
+        </div>
+        <div class="acct-pager">
+          <button type="button" data-acct-nav="-1" title="往前">‹</button>
+          <span>盘点期间 <b>${this._acctLabel(ac.mode, period)}</b></span>
+          <button type="button" data-acct-nav="1" title="往后" ${canNext ? '' : 'disabled'}>›</button>
+        </div>
+      </div>
+
+      <div class="acct-overview">
+        <div class="acct-kpis">
+          <div><span>本期总资产</span><b class="ao-total">${fmtMoney(actual)}</b></div>
+          <div><span>较上期</span><b class="ao-delta ${delta >= 0 ? 'up' : 'down'}">${open ? (delta >= 0 ? '+' : '-') + fmtMoney(Math.abs(delta), { plain: true }) + (deltaPct !== null ? '（' + (delta >= 0 ? '+' : '') + deltaPct.toFixed(1) + '%）' : '') : '—'}</b></div>
+          <div><span>已盘点</span><b class="ao-checked">${checkedCount}/${accounts.length}</b></div>
+          <div><span>最近盘点</span><b class="ao-latest">${latest || '—'}</b></div>
+        </div>
+        <div class="acct-summary-text" id="acct-summary-text">${this._acctSummaryText(accounts, actual, open, diff, checkedCount, latest)}</div>
+      </div>
+
+      ${accounts.length ? `<div class="acct-scroll">
+        <table class="acct-table acct-inv">
+          <thead><tr>
+            <th class="acct-th-name">账户</th>
+            <th class="num">本期余额</th>
+            <th class="num">较上期</th>
+            <th>盘点日期</th>
+            <th class="acct-th-note">备注</th>
+            <th></th>
+          </tr></thead>
+          <tbody>
+            ${accounts.map((a, i) => {
+              const meta = this._acctMetaOf(a, period);
+              const curV = Number((a.balances || {})[period]) || 0;
+              const prevV = Number((a.balances || {})[prevKey]) || 0;
+              const rowDelta = curV - prevV;
+              return `<tr class="acct-row" data-aid="${a.id}">
+                <td class="acct-name-cell">
+                  <button type="button" class="acct-name-btn" data-rename-acct="${a.id}" title="点击重命名">
+                    <i class="acct-dot" style="background:${PALETTE[i % PALETTE.length]}"></i>
+                    <span><b>${esc(a.name)}</b><em>${esc(a.type || '储蓄卡')}</em></span>
+                  </button>
+                </td>
+                <td class="num"><input class="acct-in" data-aid="${a.id}" data-pk="${period}" inputmode="decimal" value="${fmtCell(curV)}" placeholder="—" aria-label="${esc(a.name)} ${this._acctLabel(ac.mode, period)}余额"></td>
+                <td class="num acct-row-delta ${rowDelta > 0 ? 'up' : rowDelta < 0 ? 'down' : ''}" data-row-delta="${a.id}">${prevV ? (rowDelta >= 0 ? '+' : '-') + fmtMoney(Math.abs(rowDelta), { plain: true }) : '—'}</td>
+                <td><input type="text" class="cal-input acct-date" data-aid="${a.id}" value="${esc(meta.checked_at || '')}" data-date="${esc(meta.checked_at || '')}" data-cal-mode="day" readonly placeholder="选择日期" aria-label="${esc(a.name)} 盘点日期"></td>
+                <td class="acct-note-cell"><input type="text" class="acct-note" data-aid="${a.id}" value="${esc(meta.note || '')}" placeholder="补充说明，如利率、备注…" maxlength="120" aria-label="${esc(a.name)} 备注"></td>
+                <td><button type="button" class="acct-del" data-del-acct="${a.id}" title="删除账户">✕</button></td>
+              </tr>`;
+            }).join('')}
+          </tbody>
+          <tfoot>
+            <tr class="acct-total-row">
+              <td>合计资产</td>
+              <td class="num acct-total">${fmtMoney(actual, { plain: true })}</td>
+              <td colspan="4" class="acct-total-note">${accounts.length} 个账户 · 已盘点 ${checkedCount} 个</td>
+            </tr>
+          </tfoot>
+        </table>
+      </div>` : '<div class="empty acct-empty"><p>还没有账户，点右上角「添加账户」开始盘点</p></div>'}
+
+      <div class="acct-recon" data-net="${netInfo.net}">
+        <div class="acct-recon-line">
+          <span>期初 ${this._acctLabel(ac.mode, prevKey)}</span><b class="ar-open">${fmtMoney(open)}</b>
+          <span>+</span><span>记账净收支</span><b>${fmtMoney(netInfo.net)}</b>
+          <span>=</span><span>理论期末</span><b class="ar-theory">${fmtMoney(theory)}</b>
+        </div>
+        <div class="acct-recon-right">
+          <span>实际期末</span><b class="ar-actual">${fmtMoney(actual)}</b>
+          <span class="acct-diff ${Math.abs(diff) < 1 ? 'ok' : ''}">差额 ${diff >= 0 ? '+' : '-'}${fmtMoney(Math.abs(diff), { plain: true })}</span>
+        </div>
+      </div>
+      <div class="acct-foot">期初 + 记账净收支 = 理论期末；差额可帮助发现漏记、未入账或账户间转账。账户级对账需在记账时记录账户，目前为总额对账。</div>
+    </div>`;
+  },
+  _bindAcct(el) {
+    const ac = this.state.acct;
+    el.querySelectorAll('[data-acct-mode]').forEach(b => {
+      b.onclick = () => { ac.mode = b.dataset.acctMode; ac.end = this._acctCurrentKey(ac.mode); this.renderStats(); };
+    });
+    el.querySelectorAll('[data-acct-nav]').forEach(b => {
+      b.onclick = () => {
+        const dir = Number(b.dataset.acctNav);
+        if (dir > 0 && ac.end === this._acctCurrentKey(ac.mode)) return;
+        ac.end = dir < 0 ? this._acctPrevKey(ac.mode, ac.end) : this._acctNextKey(ac.mode, ac.end);
+        this.renderStats();
+      };
+    });
+    const add = el.querySelector('#acct-add');
+    if (add) add.onclick = () => this.addAccountSnapshot();
+    el.querySelectorAll('[data-rename-acct]').forEach(b => { b.onclick = () => this.renameAccount(b.dataset.renameAcct); });
+    el.querySelectorAll('[data-del-acct]').forEach(b => { b.onclick = () => this.removeAccountSnapshot(b.dataset.delAcct); });
+    el.querySelectorAll('.acct-in').forEach(inp => {
+      inp.addEventListener('focus', () => { inp.value = String(inp.value).replace(/,/g, ''); });
+      inp.addEventListener('input', () => this._acctRecalc(el));
+      inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
+      inp.addEventListener('blur', () => this._saveAcctCell(el, inp));
+    });
+    el.querySelectorAll('.acct-date').forEach(inp => {
+      inp.addEventListener('click', () => this.openCalendar(inp, 'day'));
+      inp.addEventListener('change', () => this._saveAcctMeta(el, inp.dataset.aid, { checked_at: inp.value }));
+    });
+    el.querySelectorAll('.acct-note').forEach(inp => {
+      inp.addEventListener('change', () => this._saveAcctMeta(el, inp.dataset.aid, { note: inp.value }));
+    });
+    this._acctRecalc(el);
+  },
+  _acctRecalc(el) {
+    const ac = this.state.acct;
+    const period = ac.end;
+    const prevKey = this._acctPrevKey(ac.mode, period);
+    const accounts = this.state.accounts || [];
+    const num = v => Number(String(v).replace(/[^0-9.-]/g, '')) || 0;
+    let total = 0;
+    el.querySelectorAll('.acct-in').forEach(inp => { total += num(inp.value); });
+    const totalCell = el.querySelector('.acct-total');
+    if (totalCell) totalCell.textContent = fmtMoney(total, { plain: true });
+
+    // 每个账户较上期
+    el.querySelectorAll('[data-row-delta]').forEach(cell => {
+      const aid = cell.dataset.rowDelta;
+      const acc = accounts.find(a => a.id === aid);
+      const inp = el.querySelector('.acct-in[data-aid="' + aid + '"]');
+      const cur = inp ? num(inp.value) : (Number((acc && acc.balances || {})[period]) || 0);
+      const prev = Number((acc && acc.balances || {})[prevKey]) || 0;
+      if (!prev) { cell.textContent = '—'; cell.className = 'num acct-row-delta'; return; }
+      const d = cur - prev;
+      cell.textContent = (d >= 0 ? '+' : '-') + fmtMoney(Math.abs(d), { plain: true });
+      cell.className = 'num acct-row-delta ' + (d >= 0 ? 'up' : 'down');
+    });
+
+    // 总览
+    const open = accounts.reduce((s, a) => s + (Number((a.balances || {})[prevKey]) || 0), 0);
+    const delta = total - open;
+    const deltaPct = open ? delta / open * 100 : null;
+    const checked = accounts.filter(a => this._acctMetaOf(a, period).checked_at).length;
+    const latest = accounts.map(a => this._acctMetaOf(a, period).checked_at).filter(Boolean).sort().pop() || '—';
+    const setText = (sel, txt, cls) => { const n = el.querySelector(sel); if (!n) return; n.textContent = txt; if (cls !== undefined) n.className = cls; };
+    setText('.ao-total', fmtMoney(total));
+    setText('.ao-delta', open ? (delta >= 0 ? '+' : '-') + fmtMoney(Math.abs(delta), { plain: true }) + (deltaPct !== null ? '（' + (delta >= 0 ? '+' : '') + deltaPct.toFixed(1) + '%）' : '') : '—', 'ao-delta ' + (delta >= 0 ? 'up' : 'down'));
+    setText('.ao-checked', checked + '/' + accounts.length);
+    setText('.ao-latest', latest);
+    const totalNote = el.querySelector('.acct-total-note');
+    if (totalNote) totalNote.textContent = accounts.length + ' 个账户 · 已盘点 ' + checked + ' 个';
+
+    // 对账
+    const recon = el.querySelector('.acct-recon');
+    if (!recon) return;
+    const net = Number(recon.dataset.net) || 0;
+    const theory = open + net, diff = total - theory;
+    setText('.ar-open', fmtMoney(open));
+    setText('.ar-theory', fmtMoney(theory));
+    setText('.ar-actual', fmtMoney(total));
+    const badge = recon.querySelector('.acct-diff');
+    if (badge) {
+      badge.textContent = '差额 ' + (diff >= 0 ? '+' : '-') + fmtMoney(Math.abs(diff), { plain: true });
+      badge.className = 'acct-diff' + (Math.abs(diff) < 1 ? ' ok' : '');
+    }
+    const st = el.querySelector('#acct-summary-text');
+    if (st) st.textContent = this._acctSummaryText(accounts, total, open, diff, checked, latest === '—' ? '' : latest);
+  },
+  async _saveAcctCell(el, inp) {
+    const aid = inp.dataset.aid;
+    const period = this.state.acct.end;
+    const v = Number(String(inp.value).replace(/[^0-9.-]/g, '')) || 0;
+    inp.value = v ? v.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : '';
+    const acc = (this.state.accounts || []).find(a => a.id === aid);
+    if (!acc) return;
+    acc.balances = acc.balances || {};
+    acc.balances[period] = v;
+    // 首次填余额自动带上今天的盘点日期，之后可手动改
+    if (v) {
+      acc.meta = acc.meta || {};
+      const meta = acc.meta[period] || {};
+      if (!meta.checked_at) {
+        meta.checked_at = todayStr();
+        acc.meta[period] = meta;
+        const dateInp = el.querySelector('.acct-date[data-aid="' + aid + '"]');
+        if (dateInp && !dateInp.value) { dateInp.value = meta.checked_at; dateInp.dataset.date = meta.checked_at; }
+      }
+    }
+    try {
+      const saved = await Store.saveAccount(acc);
+      if (saved && saved.id && !acc.id) acc.id = saved.id;
+    } catch (e) {
+      this.toast(e.message || '余额保存失败', 'err');
+    }
+    this._acctRecalc(el);
+  },
+  async _saveAcctMeta(el, aid, patch) {
+    const acc = (this.state.accounts || []).find(a => a.id === aid);
+    if (!acc) return;
+    const period = this.state.acct.end;
+    acc.meta = acc.meta || {};
+    acc.meta[period] = { ...(acc.meta[period] || {}), ...patch };
+    try {
+      await Store.saveAccount(acc);
+    } catch (e) {
+      this.toast(e.message || '备注保存失败', 'err');
+    }
+    this._acctRecalc(el);
+  },
+  async addAccountSnapshot() {
+    const types = ['储蓄卡', '信用卡', '支付宝', '微信', '现金', '投资', '其他'];
+    const m = this.openModal(`
+      <div class="modal-title">添加账户<button class="icon-btn" style="display:flex" data-close>✕</button></div>
+      <div class="field"><label>账户名称</label><input id="acct-name" type="text" placeholder="如：招商银行 · 工资卡" autocomplete="off"></div>
+      <div class="field"><label>账户类型</label><select id="acct-type">${types.map(t => '<option value="' + t + '">' + t + '</option>').join('')}</select></div>
+      <div class="modal-acts">
+        <button class="btn btn-ghost" type="button" data-close>取消</button>
+        <button class="btn btn-primary" type="button" data-yes>添加</button>
+      </div>`);
+    this.enhanceSelects(m);
+    const submit = async () => {
+      const name = (m.querySelector('#acct-name').value || '').trim();
+      if (!name) { this.toast('请输入账户名称', 'err'); return; }
+      const type = m.querySelector('#acct-type').value || '储蓄卡';
+      this.closeModal();
+      const acc = { name, type, balances: {}, sort: (this.state.accounts || []).length };
+      try {
+        const row = await Store.saveAccount(acc);
+        this.state.accounts.push(row);
+        this.renderStats();
+        this.toast('账户已添加', 'ok');
+      } catch (e) {
+        this.toast(e.message || '添加账户失败', 'err');
+      }
+    };
+    m.querySelector('[data-yes]').onclick = submit;
+    m.querySelector('#acct-name').addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); submit(); } });
+    setTimeout(() => { const i = m.querySelector('#acct-name'); if (i) i.focus(); }, 0);
+  },
+  async renameAccount(id) {
+    const acc = (this.state.accounts || []).find(a => a.id === id);
+    if (!acc) return;
+    const name = await this.promptDialog('重命名账户', '账户名称', acc.name);
+    if (!name || name === acc.name) return;
+    acc.name = name;
+    try {
+      await Store.saveAccount(acc);
+      this.renderStats();
+    } catch (e) {
+      this.toast(e.message || '重命名失败', 'err');
+    }
+  },
+  async removeAccountSnapshot(id) {
+    const acc = (this.state.accounts || []).find(a => a.id === id);
+    if (!acc) return;
+    const ok = await this.confirmDialog('删除账户', '将删除「' + acc.name + '」在所有期间的余额记录，确定吗？');
+    if (!ok) return;
+    try {
+      await Store.removeAccount(id);
+      this.state.accounts = this.state.accounts.filter(a => a.id !== id);
+      this.renderStats();
+      this.toast('账户已删除', 'ok');
+    } catch (e) {
+      this.toast(e.message || '删除失败', 'err');
+    }
+  },
+
   /* ---------- 好物标签多选面板（记账/编辑弹窗共用） ---------- */
   /* 标签图标 HTML（无图标返回空字符串） */
   tagEmoHTML(tag) {
@@ -5047,15 +5776,23 @@ const App = {
           <span>${(RENTAL_META[g.key] || {}).emoji || '•'} ${esc(g.key)}</span>
           <em>${recs.length} 笔 · ${fmtMoney(g.total)}</em>
         </div>
-        <div class="cat-tip-cols"><span>名称</span><span>日期</span><span>金额</span><span>备注</span></div>
         <div class="cat-tip-list">
-          ${recs.map(r => `
-            <div class="cat-tip-row">
-              <span class="cat-tip-name">${esc(r.note || r.sub || '未命名')}</span>
-              <span class="cat-tip-date">${esc(String(r.date || '').replace(/-/g, '/'))}</span>
-              <span class="cat-tip-amt">${fmtMoney(r.amount)}</span>
-              <span class="cat-tip-note">${esc(r.remark || '—')}</span>
-            </div>`).join('')}
+          ${recs.map(r => {
+            const name = r.note || r.sub || '未命名';
+            const date = String(r.date || '').replace(/-/g, '/');
+            const note = r.remark || '';
+            return `
+            <div class="cat-tip-row" title="${esc(name + ' · ' + date + ' · ' + fmtMoney(r.amount) + (note ? ' · ' + note : ''))}">
+              <div class="cat-tip-line1">
+                <span class="cat-tip-name">${esc(name)}</span>
+                <span class="cat-tip-amt">${fmtMoney(r.amount)}</span>
+              </div>
+              <div class="cat-tip-line2">
+                <span class="cat-tip-date">${esc(date)}</span>
+                <span class="cat-tip-note">${esc(note || '—')}</span>
+              </div>
+            </div>`;
+          }).join('')}
         </div>`;
       tip.style.visibility = 'hidden';
       tip.style.opacity = '0';
@@ -5083,106 +5820,78 @@ const App = {
       chip.addEventListener('click', () => show(chip, g));
     });
 
-    // 页面滚动时收起，避免浮层和分类错位
+    // 页面滚动时收起，避免浮层和分类错位；浮层内部滚动（看更多账单）不收起
     if (this._catTipScrollOff) this._catTipScrollOff();
-    const onScroll = () => hide();
+    const onScroll = e => { if (!tip.contains(e.target)) hide(); };
     window.addEventListener('scroll', onScroll, true);
     this._catTipScrollOff = () => window.removeEventListener('scroll', onScroll, true);
   },
 
-  /* ---------- 视图：预算设置（年度总控 + 关注类目月度规划） ---------- */
+  /* ---------- 视图：预算设置（大类月预算 → 年预算推算 + 关注小类） ---------- */
   renderBudget() {
     const el = document.getElementById('view-budget');
     const lid = this.state.currentLedgerId;
     const month = thisMonth();
     const year = String(new Date().getFullYear());
     const ledgerName = this.curLedger() ? this.curLedger().name : '';
+    const cats = this.catsOf(lid).filter(c => c.kind !== 'income');
+    if (!(this._budgetOpen instanceof Set)) this._budgetOpen = new Set(cats[0] ? [cats[0].name] : []);
 
-    // 关注的类目 → 月度规划行（只渲染勾选过的；分类被删则自动跳过）
-    const rows = [];
-    const cats = this.catsOf(lid);
-    const catRank = c => { const i = cats.findIndex(x => x.name === c); return i < 0 ? 999 : i; };
-    const subRank = (c, s) => { const cs = this.catByName(lid, c); const subs = cs ? (cs.subs || []) : []; const i = subs.indexOf(s); return i < 0 ? 999 : i; };
+    // 关注的小类：过滤掉已删除/非法项
+    const followed = new Set();
     this.followKeys(lid).forEach(k => {
       const i = k.indexOf('::');
       if (i < 0) return;
       const cat = k.slice(0, i), sub = k.slice(i + 2);
       const c = this.catByName(lid, cat);
-      if (!c || !(c.subs || []).includes(sub)) return;
-      const b = this.budgetOf(lid, cat, sub);
-      const used = this.monthUsed(lid, cat, sub, month);
-      const limit = b ? Number(b.amount) || 0 : 0;
-      rows.push({ cat, sub, used, limit, id: b ? b.id : null, pct: limit > 0 ? used / limit : 0 });
+      if (c && sub && (c.subs || []).includes(sub)) followed.add(cat + '::' + sub);
     });
-    // 按分类管理里的原始顺序排（大类 → 小类），不按字面排序
-    rows.sort((a, b) => (catRank(a.cat) - catRank(b.cat)) || (subRank(a.cat, a.sub) - subRank(b.cat, b.sub)));
+    const followedList = [];
+    cats.forEach(c => (c.subs || []).forEach(s => {
+      if (followed.has(c.name + '::' + s)) followedList.push({ cat: c.name, sub: s });
+    }));
 
-    // 年度总控
-    const sec = this.yearSummary(lid, year);
-    const annual = this.annualBudgetOf(lid, year);
-    const remain = annual - sec.expense;
-    const aPct = annual > 0 ? sec.expense / annual : 0;
+    const monthPlan = cats.reduce((s, c) => s + this.budgetCatMonthly(lid, c.name), 0);
+    const monthUsed = this.recsOf(lid)
+      .filter(r => monthOf(r.date) === month && (r.kind || this.kindOf(lid, r.category)) !== 'income')
+      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const yearUsed = this.yearSummary(lid, year).expense;
+    const yearPlan = monthPlan * 12;
+    const annualPct = yearPlan > 0 ? yearUsed / yearPlan : 0;
     const lvl = p => (p > 1 ? 'over' : p >= 0.8 ? 'warn' : '');
 
-    const monthLimitSum = rows.reduce((s, r) => s + r.limit, 0);
-    const monthUsedSum = rows.reduce((s, r) => s + r.used, 0);
-
     el.innerHTML = this.pageHeadHTML('budget') + `
-      <div class="card">
+      <div class="card budget-summary">
         <div class="card-head">
-          <div>
-            <div class="card-title">年度总控</div>
-            <div class="card-sub">${year} 年 · ${esc(ledgerName)} · 全部类目（含未关注）均计入</div>
-          </div>
-          <div class="yb-input">
-            <span>年度总预算</span>
-            <input class="budget-input" id="annual-input" type="number" min="0" step="100" value="${annual || ''}" placeholder="未设置">
-            <span>元</span>
-          </div>
+          <div><div class="card-title">预算总览</div><div class="card-sub">${year} 年 · ${esc(ledgerName)} · 大类月预算自动推算年预算</div></div>
         </div>
-        <div class="yb-metrics">
-          <div class="yb-metric"><span class="k">年度总预算</span><span class="v">${annual ? fmtMoney(annual, { plain: true }) : '未设置'}</span></div>
-          <div class="yb-metric"><span class="k">年度已用</span><span class="v ${annual ? lvl(aPct) : ''}">${fmtMoney(sec.expense, { plain: true })}</span></div>
-          <div class="yb-metric"><span class="k">年度剩余</span><span class="v ${annual && remain < 0 ? 'over' : ''}">${annual ? fmtMoney(remain, { plain: true }) : '—'}</span></div>
+        <div class="budget-metrics">
+          <div class="bm"><span>本月预算合计</span><b>${fmtMoney(monthPlan)}</b></div>
+          <div class="bm"><span>本月已用</span><b class="${monthPlan ? lvl(monthUsed / monthPlan) : ''}">${fmtMoney(monthUsed)}</b></div>
+          <div class="bm"><span>年度预算（推算）</span><b>${fmtMoney(yearPlan)}</b></div>
+          <div class="bm"><span>年度已用</span><b class="${yearPlan ? lvl(annualPct) : ''}">${fmtMoney(yearUsed)}</b></div>
         </div>
-        <div class="bar"><div class="bar-fill ${annual ? lvl(aPct) : ''}" style="width:${annual ? Math.min(100, aPct * 100) : 0}%"></div></div>
-        <div class="yb-hint ${annual ? lvl(aPct) : ''}">${annual
-          ? (aPct > 1 ? '年度总体进度 · 已超支 ' + Math.round((aPct - 1) * 100) + '%' : '年度总体进度 · 已用 ' + Math.round(aPct * 100) + '%')
-          : '设置年度总预算后即可查看总体进度'}</div>
+        <div class="bar"><div class="bar-fill ${yearPlan ? lvl(annualPct) : ''}" style="width:${yearPlan ? Math.min(100, annualPct * 100) : 0}%"></div></div>
+        <div class="yb-hint ${yearPlan ? lvl(annualPct) : ''}">${yearPlan
+          ? (annualPct > 1 ? '年度进度 · 已超支 ' + Math.round((annualPct - 1) * 100) + '%' : '年度进度 · 已用 ' + Math.round(annualPct * 100) + '%')
+          : '给大类填写月预算后，这里会自动推算年度预算'}</div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div>
-            <div class="card-title">感兴趣的类目（月度规划）</div>
-            <div class="card-sub">只规划关注的类目 · 未关注类目仍计入年度已用 · ${month.replace('-', ' 年 ')} 月限额合计 ${fmtMoney(monthLimitSum, { plain: true })} / 已用 ${fmtMoney(monthUsedSum, { plain: true })}</div>
-          </div>
-          <button class="btn btn-ghost" id="pick-cats">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M4 12h7M4 17h10"/><path d="M17.5 14.5 20 17l-2.5 2.5"/></svg>
-            选择关注类目
-          </button>
+          <div><div class="card-title">感兴趣的类目</div><div class="card-sub">点击小类右上角的 ❤️ 加入这里，再点一次取消 · 共 ${followedList.length} 个</div></div>
         </div>
-        <div style="overflow-x:auto">
-        <table class="tbl budget-tbl">
-          <thead><tr><th>关注类目</th><th>小类</th><th class="num">月度限额</th><th class="num">本月已用</th><th style="width:34%">进度</th></tr></thead>
-          <tbody>
-            ${rows.map(r => `
-            <tr data-bid="${r.id || ''}" data-cat="${esc(r.cat)}" data-sub="${esc(r.sub)}">
-              <td class="bc-cat">${esc(r.cat)}</td>
-              <td class="bc-sub">${esc(r.sub)}</td>
-              <td class="num bc-limit"><input class="budget-input" type="number" min="0" step="0.01" value="${r.limit || ''}" placeholder="不限" data-binput></td>
-              <td class="num bc-used ${r.limit > 0 ? lvl(r.pct) : ''}">${fmtMoney(r.used, { plain: true })}</td>
-              <td class="bc-prog">
-                ${r.limit > 0
-                  ? `<div class="bar"><div class="bar-fill ${lvl(r.pct)}" style="width:${Math.min(100, r.pct * 100)}%"></div></div>
-                     <div class="bar-note ${lvl(r.pct)}">${r.pct > 1 ? '已超支 ' + Math.round((r.pct - 1) * 100) + '%' : '已用 ' + Math.round(r.pct * 100) + '%'}</div>`
-                  : r.used > 0
-                    ? '<div class="bar blank"></div><div class="bar-note warn">未设置月度预算，建议补充</div>'
-                    : '<div class="bar blank"></div><div class="bar-note">—</div>'}
-              </td>
-            </tr>`).join('') || `<tr><td colspan="5" class="budget-empty">还没有关注类目 · 点右上角「选择关注类目」开始规划</td></tr>`}
-          </tbody>
-        </table>
+        ${followedList.length
+          ? `<div class="interest-grid">${followedList.map(x => this._budgetSubTileHTML(lid, x.cat, x.sub, true, true)).join('')}</div>`
+          : '<div class="interest-empty">还没有关注的类目。展开下方大类，点小类右上角的 ❤️ 就能固定到这里，方便每月快速查看和调整。</div>'}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><div class="card-title">大类预算</div><div class="card-sub">手动填写月预算，年预算 = 月预算 × 12 · 点击大类展开小类</div></div>
+        </div>
+        <div class="cat-list">
+          ${cats.map(c => this._budgetCatRowHTML(lid, c, followed)).join('') || '<div class="empty"><p>当前账本暂无支出类目</p></div>'}
         </div>
       </div>
 
@@ -5195,35 +5904,116 @@ const App = {
         </div>
       </div>`;
 
-    // 年度总预算
-    const ai = el.querySelector('#annual-input');
-    if (ai) ai.onchange = async () => {
-      const v = Math.max(0, parseFloat(ai.value) || 0);
-      const row = this.annualRow(lid, year);
-      try {
-        if (row) await Store.update('budgets', row.id, { amount: v });
-        else await Store.insert('budgets', { ledger_id: lid, category: BUDGET_ANNUAL, sub: year, amount: v, month: '', note: '' });
-        this.toast('年度总预算已更新', 'ok');
-        await this.loadData();
-      } catch (e) { this.toast(e.message, 'err'); }
-    };
-
-    // 月度限额
-    el.querySelectorAll('[data-binput]').forEach(inp => {
-      inp.onchange = async () => {
-        const tr = inp.closest('tr');
-        const cat = tr.dataset.cat, sub = tr.dataset.sub, bid = tr.dataset.bid;
-        const v = parseFloat(inp.value) || 0;
-        try {
-          if (bid) await Store.update('budgets', bid, { amount: v });
-          else if (v > 0) await Store.insert('budgets', { ledger_id: lid, category: cat, sub, amount: v });
-          this.toast(sub + ' 预算已更新', 'ok');
-          await this.loadData();
-        } catch (e) { this.toast(e.message, 'err'); }
+    el.querySelectorAll('.budget-cat-row').forEach(row => {
+      const toggle = () => {
+        const cat = row.dataset.bcat;
+        if (this._budgetOpen.has(cat)) this._budgetOpen.delete(cat);
+        else this._budgetOpen.add(cat);
+        this.renderBudget();
       };
+      row.onclick = e => { if (e.target.closest('input,button,label')) return; toggle(); };
+      row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
     });
+    el.querySelectorAll('.budget-in').forEach(inp => {
+      inp.onclick = e => e.stopPropagation();
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
+      inp.onchange = () => this.saveBudgetCell(inp);
+    });
+    el.querySelectorAll('[data-heart-cat]').forEach(b => {
+      b.onclick = e => { e.stopPropagation(); this.toggleBudgetFollow(b.dataset.heartCat, b.dataset.heartSub); };
+    });
+  },
 
-    el.querySelector('#pick-cats').onclick = () => this.openFollowPicker();
+  /* 单个大类预算行（样式复用统计页大类排行） */
+  _budgetCatRowHTML(lid, c, followed) {
+    const month = thisMonth();
+    const own = this.budgetOf(lid, c.name, '');
+    const ownV = own ? Number(own.amount) || 0 : 0;
+    const monthly = this.budgetCatMonthly(lid, c.name);
+    const used = this.catMonthUsed(lid, c.name, month);
+    const pct = monthly > 0 ? used / monthly : 0;
+    const tone = pct > 1 ? 'over' : pct >= 0.8 ? 'warn' : '';
+    const open = this._budgetOpen.has(c.name);
+    return `<div class="cat-item budget-item${open ? ' open' : ''}">
+      <div class="cat-row budget-cat-row" data-bcat="${esc(c.name)}" role="button" tabindex="0" aria-expanded="${open}">
+        <span class="cat-emoji">${catEmoji(c.name)}</span>
+        <span class="cat-main">
+          <span class="cat-name-line"><b>${esc(c.name)}</b><span class="cat-share ${tone}">${monthly > 0 ? Math.round(pct * 100) + '%' : '未设预算'}</span></span>
+          <span class="cat-bar"><i class="${tone}" style="width:${monthly > 0 ? Math.min(100, pct * 100) : 0}%"></i></span>
+        </span>
+        <span class="budget-right">
+          <b class="budget-year">年 ${monthly > 0 ? fmtMoney(monthly * 12, { plain: true }) : '—'}</b>
+          <label class="budget-month">月 <input class="budget-in" type="number" min="0" step="0.01" value="${ownV || ''}" placeholder="${ownV ? '未设置' : (monthly > 0 ? '小类 ' + fmtShort(monthly) : '未设置')}" title="${ownV ? '大类月预算' : (monthly > 0 ? '未设置大类预算，当前按小类预算合计 ' + fmtMoney(monthly, { plain: true }) : '未设置')}" data-bcat="${esc(c.name)}" data-bsub=""></label>
+        </span>
+        <svg class="cat-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </div>
+      <div class="cat-subs budget-subs" ${open ? '' : 'hidden'}>
+        ${(c.subs || []).map(s => this._budgetSubTileHTML(lid, c.name, s, followed.has(c.name + '::' + s), false)).join('') || '<div class="cat-empty">该大类下暂无小类</div>'}
+      </div>
+    </div>`;
+  },
+
+  /* 小类预算方块：月预算 → 年预算，右上角红心关注 */
+  _budgetSubTileHTML(lid, cat, sub, followed, showCat) {
+    const month = thisMonth();
+    const b = this.budgetOf(lid, cat, sub);
+    const monthly = b ? Number(b.amount) || 0 : 0;
+    const used = this.monthUsed(lid, cat, sub, month);
+    return `<div class="budget-sub-tile${followed ? ' followed' : ''}">
+      <div class="bst-head">
+        <span class="bst-name">${showCat ? catEmoji(cat) + ' ' + esc(cat) + ' · ' + esc(sub) : (subEmoji(sub) || catEmoji(cat)) + ' ' + esc(sub)}</span>
+        <button type="button" class="bst-heart${followed ? ' on' : ''}" data-heart-cat="${esc(cat)}" data-heart-sub="${esc(sub)}" title="${followed ? '取消关注' : '加入感兴趣的类目'}">♥</button>
+      </div>
+      <div class="bst-row"><label>月预算</label><input class="budget-in bst-in" type="number" min="0" step="0.01" value="${monthly || ''}" placeholder="未设置" data-bcat="${esc(cat)}" data-bsub="${esc(sub)}"></div>
+      <div class="bst-meta"><span>年 ${monthly ? fmtMoney(monthly * 12, { plain: true }) : '—'}</span><span class="${monthly && used > monthly ? 'over' : ''}">本月已用 ${fmtMoney(used, { plain: true })}</span></div>
+    </div>`;
+  },
+
+  async saveBudgetCell(inp) {
+    const lid = this.state.currentLedgerId;
+    if (!lid) return;
+    const cat = inp.dataset.bcat;
+    const sub = inp.dataset.bsub || '';
+    const v = Math.max(0, Math.round((parseFloat(inp.value) || 0) * 100) / 100);
+    const row = this.budgetOf(lid, cat, sub);
+    try {
+      if (row) {
+        await Store.update('budgets', row.id, { amount: v });
+        row.amount = v;
+      } else if (v > 0) {
+        const created = await Store.insert('budgets', { ledger_id: lid, category: cat, sub, amount: v, month: '', note: '' });
+        if (created) this.state.budgets.push(created);
+      }
+      await this.syncAnnualBudget(lid);
+      await this.loadData();
+      this.toast((sub || cat) + ' 预算已更新', 'ok');
+    } catch (e) { this.toast(e.message || '预算保存失败', 'err'); }
+  },
+
+  /* 年预算由大类月预算自动推算，并同步到 __annual__ 行，供首页/统计复用 */
+  async syncAnnualBudget(lid) {
+    const year = String(new Date().getFullYear());
+    const total = Math.round(this.budgetMonthlyPlan(lid) * 12 * 100) / 100;
+    const row = this.annualRow(lid, year);
+    if (row) {
+      if ((Number(row.amount) || 0) !== total) await Store.update('budgets', row.id, { amount: total });
+    } else if (total > 0) {
+      await Store.insert('budgets', { ledger_id: lid, category: BUDGET_ANNUAL, sub: year, amount: total, month: '', note: '' });
+    }
+  },
+
+  async toggleBudgetFollow(cat, sub) {
+    const lid = this.state.currentLedgerId;
+    if (!lid) return;
+    const key = cat + '::' + sub;
+    const keys = this.followKeys(lid);
+    const has = keys.includes(key);
+    const next = has ? keys.filter(k => k !== key) : [...keys, key];
+    try {
+      await this.saveFollowKeys(next);
+      await this.loadData();
+      this.toast(has ? '已取消关注' : '已加入感兴趣的类目', 'ok');
+    } catch (e) { this.toast(e.message || '关注设置保存失败', 'err'); }
   },
 
   /* 关注类目选择器（分类树，勾选后进入月度规划） */
@@ -5840,7 +6630,7 @@ const App = {
     let edImgs = this.recImages(r);
     const renderImgGrid = () => {
       imgGrid.innerHTML = edImgs.length
-        ? edImgs.map((src, i) => '<div class="ri-cell"><img src="' + esc(this.thumbUrl(src, 200)) + '" alt=""><button type="button" class="ri-del" data-i="' + i + '" title="删除这张">✕</button></div>').join('')
+        ? edImgs.map((src, i) => '<div class="ri-cell"><img src="' + esc(this.cardThumbOf(src) || src) + '" alt=""><button type="button" class="ri-del" data-i="' + i + '" title="删除这张">✕</button></div>').join('')
         : '<span class="ph">暂无图片</span>';
       imgGrid.querySelectorAll('.ri-del').forEach(b => {
         b.onclick = async () => {
@@ -6309,6 +7099,7 @@ const App = {
       if (!sel._csel) this.buildCsel(sel);
       else this.syncCsel(sel);
     });
+    this._cselGc();
   },
   buildCsel(sel) {
     const wrap = document.createElement('div');
@@ -6337,7 +7128,10 @@ const App = {
     const pop = document.createElement('div'); pop.className = 'csel-pop';
     const opts = document.createElement('div'); opts.className = 'csel-opts';
     pop.appendChild(opts);
-    wrap.appendChild(btn); wrap.appendChild(pop);
+    wrap.appendChild(btn);
+    // 下拉浮层挂到 body：避免被弹窗的 overflow 裁掉
+    document.body.appendChild(pop);
+    pop._sel = sel;
 
     sel._csel = { wrap, btn, val, pop, opts };
 
@@ -6376,26 +7170,64 @@ const App = {
     if (o.wrap.classList.contains('open')) {
       const selOpt = o.opts.querySelector('.csel-opt.sel');
       if (selOpt) selOpt.scrollIntoView({ block: 'nearest' });
+      this._positionCsel(sel);
     }
   },
   toggleCsel(sel) {
-    if (sel._csel.wrap.classList.contains('open')) this.closeAllCsel(sel);
-    else this.openCsel(sel);
+    const o = sel._csel;
+    if (o && o.wrap.classList.contains('open')) {
+      o.wrap.classList.remove('open');
+      if (o.pop) o.pop.classList.remove('show');
+    } else {
+      this.openCsel(sel);
+    }
   },
   openCsel(sel) {
     this.closeAllCsel(sel);
-    const o = sel._csel; o.wrap.classList.add('open');
+    const o = sel._csel;
+    if (!o || !o.pop || !document.body.contains(o.pop)) return;
+    o.wrap.classList.add('open');
+    o.pop.classList.add('show');
+    this._positionCsel(sel);
     const selOpt = o.opts.querySelector('.csel-opt.sel');
     if (selOpt) selOpt.scrollIntoView({ block: 'nearest' });
+  },
+  _positionCsel(sel) {
+    const o = sel && sel._csel;
+    if (!o || !o.pop || !o.pop.classList.contains('show')) return;
+    const r = o.btn.getBoundingClientRect();
+    const pop = o.pop;
+    pop.style.minWidth = Math.round(r.width) + 'px';
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = Math.max(8, Math.min(r.left, vw - pw - 8));
+    const spaceBelow = vh - r.bottom - 12;
+    const spaceAbove = r.top - 12;
+    let top = (spaceBelow >= ph || spaceBelow >= spaceAbove) ? r.bottom + 6 : r.top - 6 - ph;
+    top = Math.max(8, Math.min(top, vh - ph - 8));
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  },
+  _cselGc() {
+    // 弹窗关闭后清掉已脱离文档的下拉浮层
+    document.querySelectorAll('.csel-pop').forEach(p => {
+      if (!p._sel || !document.contains(p._sel)) p.remove();
+    });
   },
   closeAllCsel(except) {
     const exWrap = except && except._csel ? except._csel.wrap : null;
     document.querySelectorAll('.csel.open').forEach(w => { if (w !== exWrap) w.classList.remove('open'); });
+    document.querySelectorAll('.csel-pop.show').forEach(p => {
+      if (!except || p._sel !== except) p.classList.remove('show');
+    });
   },
   _bindCselGlobalOnce() {
     if (this._cselBound) return; this._cselBound = true;
     document.addEventListener('click', () => this.closeAllCsel());
     document.addEventListener('keydown', e => { if (e.key === 'Escape') this.closeAllCsel(); });
+    const reposition = () => document.querySelectorAll('.csel.open').forEach(w => { const s = w.querySelector('select'); if (s) this._positionCsel(s); });
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
   },
 
   /* 弹窗打开时冻结背景页面，滚轮在弹窗内滚动到边界也不再穿透到背景 */
@@ -6448,6 +7280,8 @@ const App = {
     // 只关最顶层弹窗（嵌套时底层编辑弹窗保持打开）
     const root = document.getElementById('modal-root');
     if (root.lastElementChild) root.lastElementChild.remove();
+    this.closeAllCsel();
+    this._cselGc();
     this.syncModalLock();
   },
 
@@ -6654,6 +7488,21 @@ begin
     updated_at timestamptz not null default now()
   ) $ddl$;
 
+  -- 账户余额快照（每个账户一行，balances 存各期间期末余额 {"2026-H1": 12345}）
+  execute $ddl$ create table if not exists account_snapshots (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    name text not null default '',
+    type text not null default '储蓄卡',
+    balances jsonb not null default '{}'::jsonb,
+    meta jsonb not null default '{}'::jsonb,
+    sort integer not null default 0,
+    created_at timestamptz not null default now()
+  ) $ddl$;
+
+  -- 账户盘点：每期备注 / 盘点日期（meta = {"2026-H2":{"note":"","checked_at":"2026-12-04"}}）
+  execute $ddl$ alter table account_snapshots add column if not exists meta jsonb not null default '{}'::jsonb $ddl$;
+
   -- 账单标签列（多选标签，文本数组）
   execute $ddl$ alter table records add column if not exists tags text[] not null default '{}'::text[] $ddl$;
 
@@ -6702,6 +7551,7 @@ begin
   execute $ddl$ alter table banners    enable row level security $ddl$;
   execute $ddl$ alter table bills      enable row level security $ddl$;
   execute $ddl$ alter table travel_state enable row level security $ddl$;
+  execute $ddl$ alter table account_snapshots enable row level security $ddl$;
 
   execute $ddl$ drop policy if exists "own ledgers" on ledgers $ddl$;
   execute $ddl$ create policy "own ledgers" on ledgers for all
@@ -6735,7 +7585,11 @@ begin
   execute $ddl$ create policy "own travel_state" on travel_state for all
     using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
 
-  return 'done：8 张表已创建（含 banners、bills、travel_state），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
+  execute $ddl$ drop policy if exists "own account_snapshots" on account_snapshots $ddl$;
+  execute $ddl$ create policy "own account_snapshots" on account_snapshots for all
+    using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
+
+  return 'done：9 张表已创建（含 banners、bills、travel_state、account_snapshots），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
 end
 $fn$;`;
 
