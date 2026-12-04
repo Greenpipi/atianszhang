@@ -7201,8 +7201,9 @@ const App = {
     const pw = pop.offsetWidth, ph = pop.offsetHeight;
     const vw = window.innerWidth, vh = window.innerHeight;
     let left = Math.max(8, Math.min(r.left, vw - pw - 8));
-    let top = r.bottom + 6;
-    if (top + ph > vh - 8 && r.top - 6 - ph >= 8) top = r.top - 6 - ph;
+    const spaceBelow = vh - r.bottom - 12;
+    const spaceAbove = r.top - 12;
+    let top = (spaceBelow >= ph || spaceBelow >= spaceAbove) ? r.bottom + 6 : r.top - 6 - ph;
     top = Math.max(8, Math.min(top, vh - ph - 8));
     pop.style.left = Math.round(left) + 'px';
     pop.style.top = Math.round(top) + 'px';

@@ -1030,14 +1030,14 @@ button.sc-row{cursor:pointer}
   width:max-content;max-width:min(320px,calc(100vw - 16px));
   background:#fff;border:1px solid var(--line);border-radius:12px;
   box-shadow:0 12px 32px rgba(64,60,52,.12);padding:6px;
-  max-height:264px;overflow:auto;
+  max-height:min(360px,calc(100vh - 16px));overflow:auto;
   opacity:0;transform:translateY(-6px) scale(.99);pointer-events:none;
   transition:opacity .16s ease,transform .16s ease;
 }
 .csel-pop.show{opacity:1;transform:translateY(0) scale(1);pointer-events:auto}
 .csel-opts{display:flex;flex-direction:column;gap:2px}
 .csel-opt{
-  padding:9px 12px;border-radius:8px;font-size:14px;color:var(--text);cursor:pointer;
+  padding:8px 12px;border-radius:8px;font-size:14px;color:var(--text);cursor:pointer;
   white-space:nowrap;overflow:hidden;text-overflow:ellipsis;
   transition:background .12s,color .12s;
 }
@@ -2318,7 +2318,7 @@ input,select,textarea{font-family:inherit}
 /* 自定义下拉：打开时抬升所在卡片，避免被后面的卡片盖住 */
 .card:has(.csel.open){position:relative;z-index:80}
 .csel.open{z-index:81}
-.csel-pop{z-index:82}
+.csel-pop{z-index:400}
 .wish-body{padding:13px 15px 15px;display:flex;flex-direction:column}
 .wish-top-line{display:flex;align-items:flex-start;justify-content:space-between;gap:9px}
 .wish-name{font-size:14px;font-weight:600;line-height:1.45;min-height:0;color:var(--ink);letter-spacing:-.01em}
