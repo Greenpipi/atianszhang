@@ -1270,25 +1270,26 @@ button.sc-row{cursor:pointer}
 
 /* 分类悬停浮层：账单明细（名称 / 日期 / 金额 / 备注） */
 .cat-tip{
-  position:fixed;z-index:260;width:400px;max-width:calc(100vw - 24px);
+  position:fixed;z-index:260;width:460px;max-width:calc(100vw - 24px);
   background:#fff;border:1px solid var(--line);border-radius:12px;
   box-shadow:0 12px 34px rgba(64,60,52,.16);
   padding:12px 14px;opacity:0;visibility:hidden;transition:opacity .12s;
 }
 .cat-tip-head{display:flex;align-items:baseline;justify-content:space-between;gap:12px;font-size:13px;font-weight:700;margin-bottom:8px}
 .cat-tip-head em{font-style:normal;font-size:11px;font-weight:500;color:var(--muted)}
-.cat-tip-cols,.cat-tip-row{display:grid;grid-template-columns:minmax(0,1.3fr) 58px 76px minmax(0,1.1fr);gap:10px;align-items:baseline}
-.cat-tip-cols{font-size:10.5px;color:var(--muted);padding-bottom:5px;border-bottom:1px solid var(--line-soft);margin-bottom:4px}
-.cat-tip-cols span:nth-child(3),.cat-tip-row .cat-tip-amt{text-align:right}
-.cat-tip-list{max-height:min(46vh,340px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#DED7CB transparent}
-.cat-tip-list::-webkit-scrollbar{width:6px}
+.cat-tip-list{max-height:min(48vh,380px);overflow-y:auto;overscroll-behavior:contain;scrollbar-width:thin;scrollbar-color:#DED7CB transparent}
+.cat-tip-list::-webkit-scrollbar{width:8px}
 .cat-tip-list::-webkit-scrollbar-thumb{background:#DED7CB;border-radius:999px}
-.cat-tip-row{padding:6px 0;border-bottom:1px dashed var(--line-soft);font-size:12px}
+.cat-tip-list::-webkit-scrollbar-thumb:hover{background:#C9C0B0}
+.cat-tip-row{padding:7px 4px;border-bottom:1px dashed var(--line-soft);border-radius:6px;transition:background .12s}
+.cat-tip-row:hover{background:#F7F4EE}
 .cat-tip-row:last-child{border-bottom:0}
-.cat-tip-name{font-weight:600;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.cat-tip-date{color:var(--muted);font-variant-numeric:tabular-nums;font-size:10.5px;white-space:nowrap}
-.cat-tip-amt{font-variant-numeric:tabular-nums;font-weight:600;white-space:nowrap}
-.cat-tip-note{color:var(--muted);overflow:hidden;text-overflow:ellipsis;white-space:nowrap;font-size:11.5px}
+.cat-tip-line1{display:flex;align-items:baseline;justify-content:space-between;gap:12px}
+.cat-tip-line2{display:flex;align-items:baseline;gap:10px;margin-top:2px}
+.cat-tip-name{flex:1;min-width:0;font-size:12.5px;font-weight:600;line-height:1.4;word-break:break-word}
+.cat-tip-amt{flex:none;font-size:12.5px;font-weight:600;font-variant-numeric:tabular-nums;white-space:nowrap}
+.cat-tip-date{flex:none;color:var(--muted);font-variant-numeric:tabular-nums;font-size:10.5px;white-space:nowrap}
+.cat-tip-note{flex:1;min-width:0;color:var(--muted);font-size:11.5px;line-height:1.4;word-break:break-word}
 .cat-tip-empty{padding:14px 0;text-align:center;font-size:12px;color:var(--muted)}
 
 /* 手机端：周视图横向滚动，月/年视图网格收紧 */

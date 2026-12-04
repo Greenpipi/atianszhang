@@ -349,12 +349,6 @@ const Store = {
   async insert(table, row) {
     if (this.mode === 'supabase') {
       try {
-        /* 暖启动阶段 user.id 可能还是 null（真实会话尚未恢复），
-           此时写入 user_id:null 会被 RLS 的 WITH CHECK 拒绝，先等会话恢复 */
-        if (!this.user || !this.user.id) {
-          try { await this.restoreSession(); } catch (e) { /* 网络问题就继续往下走，由下面的判断给出提示 */ }
-        }
-        if (!this.user || !this.user.id) throw new Error('登录状态已失效，请重新登录后再试');
         const { data, error } = await this.sb.from(table).insert(this._stripNoCols(table, { ...row, user_id: this.user.id })).select().single();
         if (error) {
           if (this._isColErr(error)) {
