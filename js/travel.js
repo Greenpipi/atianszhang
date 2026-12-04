@@ -3026,7 +3026,7 @@
         const payerName = it.exp.payerId === 'me' ? s.meName : p.name;
         g.fillStyle = c.faint;
         g.font = '12px "PingFang SC", sans-serif';
-        g.fillText(payerName + ' 付款 · ' + (it.dir === 1 ? p.name : s.meName) + ' 应分摊 · 总额 ' + money(yuan(cents(it.exp.amount))), 68, y + 20);
+        g.fillText(payerName + ' 付款总额 ' + money(yuan(cents(it.exp.amount))) + ' · ' + (it.dir === 1 ? p.name : s.meName) + ' 应分摊 ' + money2(yuan(it.cents)), 68, y + 20);
         g.fillStyle = it.dir === 1 ? c.accent2 : c.accent;
         g.font = '600 15px "PingFang SC", sans-serif';
         g.fillText(amtTxt, W - 68 - aw, y);
