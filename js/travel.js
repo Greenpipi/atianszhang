@@ -71,6 +71,21 @@
     return IMG_API + encodeURIComponent(prompt) + '&image_size=' + (size || 'landscape_4_3');
   }
 
+  /* 图片显示位置：scale（1–3）+ 偏移（相对图片尺寸的百分比，-0.5~0.5）
+     用 CSS transform 实现，不裁剪原图，换设备尺寸也保持一致观感 */
+  function normPos(p) {
+    const s = Math.min(3, Math.max(1, Number(p && p.scale) || 1));
+    const max = (s - 1) / (2 * s);
+    const clamp = v => Math.max(-max, Math.min(max, Number(v) || 0));
+    return { scale: s, x: clamp(p && p.x), y: clamp(p && p.y) };
+  }
+  function posStyle(p) {
+    if (!p) return '';
+    const q = normPos(p);
+    if (q.scale === 1 && !q.x && !q.y) return '';
+    return ' style="transform:translate(' + (q.x * 100).toFixed(2) + '%,' + (q.y * 100).toFixed(2) + '%) scale(' + q.scale.toFixed(3) + ');transition:none"';
+  }
+
   /* ---------------- 工具 ---------------- */
   function esc(s) {
     return String(s == null ? '' : s)
@@ -271,16 +286,31 @@
     if (!state || stateKey !== k) {
       stateKey = k;
       state = loadFor(k);
-      pullCloudOnce();
+      cloudSync = 'idle';
     }
+    /* 暖启动阶段真实会话还没恢复，此时拉云端会被 RLS 过滤成空；
+       等 Store.user.id 就绪后再补拉一次，避免一直用本机旧快照 */
+    if (cloudSync === 'off' && cloudReady()) cloudSync = 'idle';
+    if (cloudSync === 'idle') pullCloudOnce();
     return state;
   }
 
   function persist() {
     state.updatedAt = Date.now();
-    try { localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state)); } catch (e) { console.warn('保存旅行数据失败', e); return false; }
+    let ok = true;
+    try {
+      localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state));
+    } catch (e) {
+      ok = false;
+      console.warn('保存旅行数据失败（本机存储已满）', e);
+    }
+    /* 本机写失败也要推云端：否则刷新后会退回旧快照，刚记的行程就“消失”了 */
+    if (!ok && !quotaWarned) {
+      quotaWarned = true;
+      toast('本机存储空间不足，正在改存云端；建议删掉旧旅行册里的照片腾出空间', 'err');
+    }
     pushCloudSoon();
-    return true;
+    return ok;
   }
 
   /* ---------------- 云端同步（Supabase travel_state 表） ----------------
@@ -288,6 +318,7 @@
      示例册子（seed）不参与同步，避免新设备把演示数据反向覆盖真实账本。 */
   let cloudSync = 'idle';   // idle | syncing | done | missing | off
   let cloudTimer = null;
+  let quotaWarned = false;
 
   function hasOwnTrips(s) {
     const list = (s && Array.isArray(s.trips)) ? s.trips : [];
@@ -296,9 +327,16 @@
 
   function cloudReady() {
     try {
-      return typeof Store !== 'undefined' && Store.mode === 'supabase' && !!Store.user
+      return typeof Store !== 'undefined' && Store.mode === 'supabase' && !!Store.user && !!Store.user.id
         && typeof Store.getTravelState === 'function' && typeof Store.saveTravelState === 'function';
     } catch (e) { return false; }
+  }
+
+  /* 立刻把待推送的改动发到云端（页面隐藏 / 关闭前调用，避免防抖中的最后一次修改丢失） */
+  function flushCloud() {
+    clearTimeout(cloudTimer);
+    if (!cloudReady() || !hasOwnTrips(state)) return;
+    try { Store.saveTravelState(state).catch(() => {}); } catch (e) { /* ignore */ }
   }
 
   function pushCloudSoon() {
@@ -311,13 +349,56 @@
           warnMissingCloud();
         }
       }).catch(() => {});
-    }, 800);
+    }, 400);
   }
 
   function warnMissingCloud() {
     if (warnMissingCloud.shown) return;
     warnMissingCloud.shown = true;
     toast('旅行账本云同步未开启：到「设置 → 建表 SQL」重新执行一次，即可跨设备同步', 'err');
+  }
+
+  /* 合并云端与本机：两边的行程 / 活动 / 账单 / 日志 / 酒店都保留，按 id 去重。
+     起因：两台设备各自保存，先推上去的旧版本会把另一台刚记的行程覆盖掉。 */
+  function mergeStates(cloud, local) {
+    const out = JSON.parse(JSON.stringify(cloud));
+    const union = (into, extra) => {
+      if (!Array.isArray(extra)) return;
+      const ids = new Set(into.map(x => x && x.id));
+      const recIds = new Set(into.map(x => x && x.recordId).filter(Boolean));
+      extra.forEach(x => {
+        if (!x || !x.id || ids.has(x.id)) return;
+        if (x.recordId && recIds.has(x.recordId)) return;
+        into.push(x);
+      });
+    };
+    out.trips = out.trips || [];
+    ((local && local.trips) || []).forEach(lt => {
+      const ct = out.trips.find(x => x.id === lt.id);
+      if (!ct) { out.trips.push(lt); return; }
+      /* 两边日期不一致时取并集，避免刚延长的那几天被旧版本裁掉 */
+      if (lt.startDate && (!ct.startDate || lt.startDate < ct.startDate)) ct.startDate = lt.startDate;
+      if (lt.endDate && (!ct.endDate || lt.endDate > ct.endDate)) ct.endDate = lt.endDate;
+      ct.members = ct.members || []; union(ct.members, lt.members);
+      ct.hotels = ct.hotels || []; union(ct.hotels, lt.hotels);
+      ct.expenses = ct.expenses || []; union(ct.expenses, lt.expenses);
+      ct.journals = ct.journals || []; union(ct.journals, lt.journals);
+      ct.days = ct.days || [];
+      (lt.days || []).forEach(ld => {
+        const cd = ct.days.find(x => x.date === ld.date);
+        if (!cd) {
+          /* 只补回仍在本次旅行日期范围内的天，避免把改日期前的旧天也搬回来 */
+          if (ld.date >= ct.startDate && ld.date <= ct.endDate) ct.days.push(ld);
+          return;
+        }
+        cd.activities = cd.activities || [];
+        union(cd.activities, ld.activities);
+        cd.activities.sort((a, b) => (a.time || '').localeCompare(b.time || ''));
+      });
+      ct.days.sort((a, b) => (a.date || '').localeCompare(b.date || ''));
+    });
+    out.trips.forEach(t => { t.days = (t.days || []).sort((a, b) => (a.date || '').localeCompare(b.date || '')); });
+    return out;
   }
 
   function pullCloudOnce() {
@@ -328,16 +409,20 @@
       const cloudOk = row && row.data && hasOwnTrips(row.data);
       if (cloudOk) {
         const ts = Date.parse(row.updated_at) || 0;
-        if (ts > (Number(state.updatedAt) || 0) + 2000) {
-          const next = normalizeState(row.data);
-          next.updatedAt = ts;
-          state = next;
-          try { localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state)); } catch (e) { /* 配额不足时仅内存生效 */ }
-          cloudSync = 'done';
-          render();
-          toast('已同步云端的旅行账本', 'ok');
-          return;
-        }
+        const localTs = Number(state.updatedAt) || 0;
+        const cloudState = normalizeState(row.data);
+        const beforeJson = JSON.stringify(cloudState);
+        const next = mergeStates(cloudState, state);
+        const merged = JSON.stringify(next) !== beforeJson;
+        next.updatedAt = Math.max(ts, localTs, merged ? Date.now() : 0);
+        state = next;
+        try { localStorage.setItem(STORAGE_PREFIX + stateKey, JSON.stringify(state)); } catch (e) { /* 配额不足时仅内存生效 */ }
+        cloudSync = 'done';
+        render();
+        /* 本机有云端没有的内容：合并结果再推回云端 */
+        if (merged) pushCloudSoon();
+        else if (ts > localTs + 2000) toast('已同步云端的旅行账本', 'ok');
+        return;
       }
       cloudSync = 'done';
       // 云端没有 / 比本机旧：把本机真实账本推上去（示例册子不推）
@@ -621,6 +706,65 @@
     if (App._cacheSnapshot) App._cacheSnapshot();
   }
 
+  /* ---------- 从记账本补回丢失的旅行账单 / 行程 ----------
+     同步覆盖事故后，记账本里的记录还在（note 形如「旅行 · 册名｜项目名」），
+     但旅行册里的对应账单/行程可能已经丢了。这里把它们找出来，按日期重建。 */
+  function orphanTravelRecords(t) {
+    const records = (typeof App !== 'undefined' && App.state && App.state.records) || [];
+    const prefix = '旅行 · ' + ((t && t.title) || '') + '｜';
+    const linked = new Set();
+    (state.trips || []).forEach(tt => (tt.expenses || []).forEach(e => { if (e.recordId) linked.add(e.recordId); }));
+    const out = [];
+    records.forEach(r => {
+      const note = String(r.note || '');
+      if (note.indexOf(prefix) !== 0) return;
+      if (r.id && linked.has(r.id)) return;
+      /* 日期不在本趟范围内就不算这本旅行册的（防止同名旅行册互相串账） */
+      if (r.date && t && t.startDate && t.endDate && (r.date < t.startDate || r.date > t.endDate)) return;
+      const title = note.slice(prefix.length).replace(/（\d+ 人 AA，已记我的份额）$/, '').trim() || r.sub || '旅行账单';
+      out.push({ rec: r, title: title });
+    });
+    return out;
+  }
+
+  function recoverOrphanRecords() {
+    const t = T();
+    if (!t) return;
+    const list = orphanTravelRecords(t);
+    if (!list.length) return toast('没有需要补回的账单', '');
+    let n = 0;
+    list.forEach(item => {
+      const rec = item.rec;
+      const date = rec.date || t.startDate || todayStr();
+      let exp = (t.expenses || []).find(e => e.recordId === rec.id);
+      if (!exp) {
+        exp = {
+          id: uid('e'), title: item.title, amount: Number(rec.amount) || 0,
+          ledgerCat: rec.category || '', ledgerSub: rec.sub || '',
+          category: travelCatId(rec.category, rec.sub), date: date, day: dayOfDate(date),
+          payerId: 'me', participants: ['me'], note: '由记账本补回',
+          sync: false, mirror: true, recordId: rec.id, hotelId: ''
+        };
+        t.expenses.push(exp);
+      }
+      const day = t.days.find(d => d.date === date);
+      if (day) {
+        day.activities = day.activities || [];
+        let act = day.activities.find(a => a.title === item.title);
+        if (!act) {
+          act = { id: uid('a'), time: '09:00', title: item.title, place: '', note: '由记账本补回', cost: 0 };
+          day.activities.push(act);
+        }
+        if (!exp.activityId) exp.activityId = act.id;
+        day.activities.sort((x, y) => (x.time || '').localeCompare(y.time || ''));
+      }
+      n++;
+    });
+    persist();
+    render();
+    toast('已补回 ' + n + ' 笔行程 / 账单', 'ok');
+  }
+
   function syncRecord(exp) {
     if (typeof App === 'undefined' || !App.state) return;
     /* 记账本转来的镜像账单：金额 / 日期以旅行侧修改为准回写，但绝不重建或删除原记录 */
@@ -663,6 +807,7 @@
         } else if (i >= 0) {
           delete App.state.records[i]._pending;
         }
+        delete exp._authRetry;
         persist();
         if (App._cacheSnapshot) App._cacheSnapshot();
       }).catch(err => {
@@ -670,7 +815,14 @@
         if (i >= 0) App.state.records.splice(i, 1);
         exp.recordId = null;
         persist();
-        toast('同步到记账本失败：' + ((err && err.message) || err), 'err');
+        const msg = (err && err.message) || String(err);
+        /* 会话还没恢复好导致的失败：稍后静默重试一次，不打扰用户 */
+        if (/登录状态/.test(msg) && !exp._authRetry) {
+          exp._authRetry = 1;
+          setTimeout(() => syncRecord(exp), 1500);
+          return;
+        }
+        toast('同步到记账本失败：' + msg, 'err');
       });
     } catch (e) {
       toast('同步到记账本失败：' + (e.message || e), 'err');
@@ -910,7 +1062,7 @@
             return '<article class="tv-book" data-act="open-trip" data-id="' + esc(t.id) + '" style="--rot:' + rots[i % rots.length] + 'deg">' +
               '<div class="tv-book-stack s1"></div><div class="tv-book-stack s2"></div>' +
               '<div class="tv-book-cover">' +
-                '<img src="' + esc(t.cover) + '" referrerpolicy="no-referrer" alt="' + esc(t.destination) + '" loading="lazy" data-act="edit-cover" data-id="' + esc(t.id) + '" title="点击更换封面">' +
+                '<img src="' + esc(t.cover) + '" referrerpolicy="no-referrer" alt="' + esc(t.destination) + '" loading="lazy" data-act="edit-cover" data-id="' + esc(t.id) + '" title="点击更换封面"' + posStyle(t.coverPos) + '>' +
                 '<span class="tv-book-tape"></span>' +
                 '<span class="tv-book-stamp st-' + statusOf(t) + '">' + statusLabel(t) + '</span>' +
                 '<span class="tv-book-moods">' + coverMoods(t) + '</span>' +
@@ -1019,9 +1171,9 @@
     return renderOverview(t);
   }
 
-  function polaroid(src, caption, cls, rot, attrs) {
+  function polaroid(src, caption, cls, rot, attrs, pos) {
     return '<figure class="tv-polaroid ' + (cls || '') + '" style="--rot:' + (rot || -2) + 'deg">' +
-      '<img src="' + esc(src) + '" referrerpolicy="no-referrer" alt="' + esc(caption) + '" loading="lazy"' + (attrs ? ' ' + attrs : '') + '>' +
+      '<span class="tv-img-frame tv-img-frame-43"><img src="' + esc(src) + '" referrerpolicy="no-referrer" alt="' + esc(caption) + '" loading="lazy"' + (attrs ? ' ' + attrs : '') + posStyle(pos) + '></span>' +
       '<figcaption>' + esc(caption) + '</figcaption>' +
       '<span class="tv-tape"></span>' +
     '</figure>';
@@ -1065,8 +1217,8 @@
 
     return '<div class="tv-scrap-cover">' +
         '<div class="tv-scrap-photos">' +
-          polaroid(t.cover, t.destination + ' · ' + String(t.startDate).slice(0, 4), 'tv-polaroid-lg', -3, 'data-act="edit-cover"') +
-          dayPhotos.map((d, i) => polaroid(d.photo, d.city, 'tv-polaroid-sm', i === 0 ? 4 : -6, 'data-act="edit-day-photo" data-day="' + d.day + '"')).join('') +
+          polaroid(t.cover, t.destination + ' · ' + String(t.startDate).slice(0, 4), 'tv-polaroid-lg', -3, 'data-act="edit-cover"', t.coverPos) +
+          dayPhotos.map((d, i) => polaroid(d.photo, d.city, 'tv-polaroid-sm', i === 0 ? 4 : -6, 'data-act="edit-day-photo" data-day="' + d.day + '"', d.photoPos)).join('') +
           '<span class="tv-washi"></span>' +
         '</div>' +
         '<div class="tv-scrap-copy">' +
@@ -1239,10 +1391,16 @@
 
   /* ---------- 行程 ---------- */
   function renderPlan(t) {
+    const orphans = orphanTravelRecords(t);
     return '<div class="tv-section-head">' +
         '<div><span class="tv-eyebrow">Itinerary</span><h3>每天要去哪</h3><p>点任意行程可编辑；也可以直接从行程记一笔，自动建立关联。</p></div>' +
         '<button type="button" class="tv-btn solid" data-act="new-activity">＋ 加行程</button>' +
       '</div>' +
+      (orphans.length ? '<section class="tv-panel">' +
+        '<div class="tv-panel-head"><h4>记账本里有 ' + orphans.length + ' 笔这趟旅行的账单没归到旅行册</h4>' +
+          '<button type="button" class="tv-btn solid" data-act="recover-records">补回行程 / 账单</button></div>' +
+        '<p class="tv-hint">多为之前同步覆盖造成。补回会按账单的日期和标题重建行程（时间默认 09:00，之后再手动改）；金额是记账本里我的 AA 份额，不是消费总额。</p>' +
+      '</section>' : '') +
       t.days.map((day, idx) => {
         const planned = (day.activities || []).reduce((s, a) => s + cents(a.cost), 0);
         return '<section class="tv-day-page" style="--rot:' + (idx % 2 ? -0.5 : 0.45) + 'deg">' +
@@ -1257,7 +1415,7 @@
             '<button type="button" class="tv-mini-btn" data-act="new-activity" data-day="' + day.day + '" title="给这一天加行程">＋</button>' +
           '</header>' +
           '<div class="tv-day-scrap">' +
-            (day.photo ? polaroid(day.photo, day.city, 'tv-day-photo', idx % 2 ? 2.2 : -2.2, 'data-act="edit-day-photo" data-day="' + day.day + '"') : '') +
+            (day.photo ? polaroid(day.photo, day.city, 'tv-day-photo', idx % 2 ? 2.2 : -2.2, 'data-act="edit-day-photo" data-day="' + day.day + '"', day.photoPos) : '') +
             '<div class="tv-timeline">' +
               ((day.activities || []).length ? day.activities.map(a => {
                 const linked = expensesOfActivity(a.id);
@@ -1303,7 +1461,7 @@
           '</div>' +
           '<p class="tv-postcard-weather">' + esc(j.weather || '') + '</p>' +
           '<div class="tv-postcard-body">' +
-            ((j.photo || (d && d.photo)) ? '<img class="tv-postcard-photo" src="' + esc(j.photo || d.photo) + '" referrerpolicy="no-referrer" alt="" loading="lazy" data-act="edit-journal-photo" data-id="' + esc(j.id) + '" title="点击更换照片">' : '') +
+            ((j.photo || (d && d.photo)) ? '<span class="tv-postcard-photo" data-act="edit-journal-photo" data-id="' + esc(j.id) + '" title="点击更换照片"><span class="tv-img-frame tv-img-frame-43"><img src="' + esc(j.photo || d.photo) + '" referrerpolicy="no-referrer" alt="" loading="lazy"' + posStyle(j.photo ? j.photoPos : (d && d.photoPos)) + '></span></span>' : '') +
             '<p class="tv-postcard-text">' + esc(j.text) + '</p>' +
           '</div>' +
           '<span class="tv-postcard-edit">点击编辑</span>' +
@@ -1373,7 +1531,7 @@
         const whoTxt = who.length ? who.map(id => member(id).name).join('、') + '付' : '还没记录付款';
         return '<article class="tv-hotel" data-act="edit-hotel" data-id="' + h.id + '">' +
           (h.photo
-            ? '<div class="tv-hotel-photo" data-act="edit-hotel-photo" data-id="' + h.id + '" title="点击更换照片"><img src="' + esc(h.photo) + '" referrerpolicy="no-referrer" alt="' + esc(h.name) + '" loading="lazy"><span class="tv-tape"></span></div>'
+            ? '<div class="tv-hotel-photo" data-act="edit-hotel-photo" data-id="' + h.id + '" title="点击更换照片"><img src="' + esc(h.photo) + '" referrerpolicy="no-referrer" alt="' + esc(h.name) + '" loading="lazy"' + posStyle(h.photoPos) + '><span class="tv-tape"></span></div>'
             : '<div class="tv-hotel-photo tv-hotel-photo-none" data-act="edit-hotel-photo" data-id="' + h.id + '" title="点击添加照片"><span class="tv-hotel-key">KEY</span></div>') +
           '<div class="tv-hotel-body">' +
             '<div class="tv-hotel-top"><span class="tv-hotel-night">' + nt + ' 晚</span><h4>' + esc(h.name) + '</h4><p>' + esc(h.address || '') + '</p></div>' +
@@ -1531,6 +1689,7 @@
     else if (act === 'go-expenses') { state.tab = 'expenses'; persist(); render(); }
     else if (act === 'go-hotels') { state.tab = 'hotels'; persist(); render(); }
     else if (act === 'person-copy') copyPersonSettle(ds.id);
+    else if (act === 'recover-records') recoverOrphanRecords();
   }
 
   function openTrip(id) {
@@ -1835,24 +1994,60 @@
         img.onerror = () => reject(new Error('这张图片格式暂不支持'));
         img.onload = () => {
           try {
-            const MAX = 1280;
-            let w = img.naturalWidth || img.width;
-            let h = img.naturalHeight || img.height;
-            const ratio = Math.min(1, MAX / Math.max(w, h));
-            w = Math.max(1, Math.round(w * ratio));
-            h = Math.max(1, Math.round(h * ratio));
-            const c = document.createElement('canvas');
-            c.width = w; c.height = h;
-            const ctx = c.getContext('2d');
-            ctx.fillStyle = '#fff';
-            ctx.fillRect(0, 0, w, h);
-            ctx.drawImage(img, 0, 0, w, h);
-            resolve(c.toDataURL('image/jpeg', .82));
+            const iw = img.naturalWidth || img.width;
+            const ih = img.naturalHeight || img.height;
+            const BUDGET = 170 * 1024; // 压缩后 dataURL 字符数上限，避免撑爆 localStorage
+            const draw = (max, quality) => {
+              const ratio = Math.min(1, max / Math.max(iw, ih));
+              const w = Math.max(1, Math.round(iw * ratio));
+              const h = Math.max(1, Math.round(ih * ratio));
+              const c = document.createElement('canvas');
+              c.width = w; c.height = h;
+              const ctx = c.getContext('2d');
+              ctx.fillStyle = '#fff';
+              ctx.fillRect(0, 0, w, h);
+              ctx.drawImage(img, 0, 0, w, h);
+              return c.toDataURL('image/jpeg', quality);
+            };
+            let out = '';
+            // 逐级降低尺寸和质量，直到体积可接受
+            const sizes = [1280, 1000, 820, 680];
+            for (let i = 0; i < sizes.length; i++) {
+              for (let q = 0.82; q >= 0.55; q -= 0.09) {
+                out = draw(sizes[i], q);
+                if (out.length <= BUDGET) return resolve(out);
+              }
+            }
+            resolve(out);
           } catch (e) { reject(new Error('图片处理失败')); }
         };
         img.src = String(reader.result);
       };
       reader.readAsDataURL(file);
+    });
+  }
+
+  /* 把已有的 dataURL 再压小一档，用于本机存储告急时的兜底 */
+  function shrinkDataUrl(src, max, quality) {
+    return new Promise(resolve => {
+      const img = new Image();
+      img.onerror = () => resolve('');
+      img.onload = () => {
+        try {
+          const iw = img.naturalWidth || img.width;
+          const ih = img.naturalHeight || img.height;
+          const ratio = Math.min(1, max / Math.max(iw, ih));
+          const c = document.createElement('canvas');
+          c.width = Math.max(1, Math.round(iw * ratio));
+          c.height = Math.max(1, Math.round(ih * ratio));
+          const ctx = c.getContext('2d');
+          ctx.fillStyle = '#fff';
+          ctx.fillRect(0, 0, c.width, c.height);
+          ctx.drawImage(img, 0, 0, c.width, c.height);
+          resolve(c.toDataURL('image/jpeg', quality));
+        } catch (e) { resolve(''); }
+      };
+      img.src = src;
     });
   }
 
@@ -1890,12 +2085,25 @@
     const m = openModal(
       modalTitle(heading, '点击上传本地图片，或粘贴一张图片链接') +
       '<div class="tv-imgpick">' +
-        '<div class="tv-imgpick-prev' + ((pending || def) ? '' : ' empty') + '" id="tv-img-prev">' +
+        '<div class="tv-imgpick-prev' + (kind === 'cover' ? ' ratio-34' : kind === 'hotel' ? ' ratio-169' : '') + ((pending || def) ? '' : ' empty') + '" id="tv-img-prev">' +
           ((pending || def) ? '<img src="' + esc(pending || def) + '" referrerpolicy="no-referrer" alt="">' : '<span>还没有照片</span>') +
+        '</div>' +
+        '<div class="tv-imgadjust" id="tv-img-adjustbar" hidden>' +
+          '<div class="tv-imgadjust-line">' +
+            '<span>缩放</span>' +
+            '<input type="range" id="tv-img-zoom" min="1" max="3" step="0.01" value="1">' +
+            '<b id="tv-img-zoomval">100%</b>' +
+          '</div>' +
+          '<div class="tv-imgadjust-acts">' +
+            '<span class="tv-imgadjust-tip">拖动图片调整位置，滚轮 / 滑杆缩放</span>' +
+            '<button type="button" class="btn btn-ghost" id="tv-img-posreset">重置</button>' +
+            '<button type="button" class="btn btn-primary" id="tv-img-posok">保存调整</button>' +
+          '</div>' +
         '</div>' +
         '<div class="tv-imgpick-row">' +
           '<button type="button" class="btn btn-primary" id="tv-img-upload">上传本地图片</button>' +
           '<button type="button" class="btn btn-ghost" id="tv-img-default">恢复默认图</button>' +
+          '<button type="button" class="btn btn-ghost" id="tv-img-adjust">调整位置</button>' +
           '<input type="file" id="tv-img-file" accept="image/*" hidden>' +
         '</div>' +
         '<div class="field"><label>或粘贴图片链接</label>' +
@@ -1924,6 +2132,19 @@
 
     const box = m.querySelector('#tv-img-prev');
     const status = m.querySelector('#tv-img-status');
+    const bar = m.querySelector('#tv-img-adjustbar');
+    const zoom = m.querySelector('#tv-img-zoom');
+    const zoomVal = m.querySelector('#tv-img-zoomval');
+    let pos = normPos(kind === 'cover' ? trip.coverPos : (item && item.photoPos));
+    let adjusting = false;
+    const paint = () => {
+      const img = box.querySelector('img');
+      if (img) {
+        img.style.transform = 'translate(' + (pos.x * 100).toFixed(2) + '%,' + (pos.y * 100).toFixed(2) + '%) scale(' + pos.scale.toFixed(3) + ')';
+      }
+      if (zoom) zoom.value = String(pos.scale);
+      if (zoomVal) zoomVal.textContent = Math.round(pos.scale * 100) + '%';
+    };
     // 图床（微博/小红书等）带 Referer 会 403，统一用 no-referrer 请求
     const setPreview = (src, onLoaded) => {
       if (!src) {
@@ -1935,6 +2156,7 @@
       const img = new Image();
       img.referrerPolicy = 'no-referrer';
       img.alt = '';
+      img.draggable = false;
       img.onload = () => {
         if (typeof onLoaded === 'function') onLoaded(true);
       };
@@ -1946,8 +2168,62 @@
       img.src = src;
       box.innerHTML = '';
       box.appendChild(img);
+      paint();
       return img;
     };
+
+    /* 调整位置：拖动平移 + 滑杆/滚轮缩放 */
+    const resetPos = () => { pos = { scale: 1, x: 0, y: 0 }; paint(); };
+    let drag = null;
+    box.addEventListener('pointerdown', e => {
+      if (!adjusting || !box.querySelector('img')) return;
+      e.preventDefault();
+      try { box.setPointerCapture(e.pointerId); } catch (err) { /* ignore */ }
+      drag = { cx: e.clientX, cy: e.clientY, x: pos.x, y: pos.y };
+      box.classList.add('dragging');
+    });
+    box.addEventListener('pointermove', e => {
+      if (!adjusting || !drag) return;
+      const r = box.getBoundingClientRect();
+      if (!r.width || !r.height) return;
+      pos = normPos({
+        scale: pos.scale,
+        x: drag.x + (e.clientX - drag.cx) / (r.width * pos.scale),
+        y: drag.y + (e.clientY - drag.cy) / (r.height * pos.scale)
+      });
+      paint();
+    });
+    const endDrag = () => { drag = null; box.classList.remove('dragging'); };
+    box.addEventListener('pointerup', endDrag);
+    box.addEventListener('pointercancel', endDrag);
+    box.addEventListener('wheel', e => {
+      if (!adjusting) return;
+      e.preventDefault();
+      const next = Math.min(3, Math.max(1, pos.scale - e.deltaY * 0.0015));
+      pos = normPos({ scale: next, x: pos.x, y: pos.y });
+      paint();
+    }, { passive: false });
+
+    m.querySelector('#tv-img-adjust').onclick = () => {
+      if (!box.querySelector('img')) return toast('先上传或粘贴一张图片，再调整位置', 'err');
+      adjusting = true;
+      bar.hidden = false;
+      box.classList.add('adjusting');
+      status.textContent = '拖动图片调整位置，滚轮或滑杆缩放，完成后点「保存调整」。';
+      paint();
+    };
+    m.querySelector('#tv-img-posok').onclick = () => {
+      adjusting = false;
+      bar.hidden = true;
+      box.classList.remove('adjusting');
+      status.textContent = '位置已调整，点「保存图片」生效。';
+    };
+    m.querySelector('#tv-img-posreset').onclick = resetPos;
+    zoom.addEventListener('input', () => {
+      pos = normPos({ scale: Number(zoom.value) || 1, x: pos.x, y: pos.y });
+      paint();
+    });
+    paint();
 
     const fileIn = m.querySelector('#tv-img-file');
     m.querySelector('#tv-img-upload').onclick = () => fileIn.click();
@@ -1959,6 +2235,7 @@
         const url = await fileToDataUrl(f);
         pending = url;
         urlBad = false;
+        pos = { scale: 1, x: 0, y: 0 };
         setPreview(url);
         m.querySelector('#tv-img-url').value = '';
         status.textContent = '本地图片已就绪，点「保存图片」生效。';
@@ -1972,6 +2249,7 @@
     m.querySelector('#tv-img-default').onclick = () => {
       pending = '';
       urlBad = false;
+      pos = { scale: 1, x: 0, y: 0 };
       setPreview(def);
       m.querySelector('#tv-img-url').value = '';
       status.textContent = def ? '已恢复默认生成的图片。' : '保存后使用默认图片。';
@@ -1984,6 +2262,7 @@
       if (!v) return toast('先粘贴一个图片链接', 'err');
       if (!/^(https?:\/\/|data:image\/)/i.test(v)) return toast('链接要以 http(s):// 开头', 'err');
       status.textContent = '正在加载预览…';
+      pos = { scale: 1, x: 0, y: 0 };
       setPreview(v, ok => {
         urlBad = !ok;
         if (ok) {
@@ -2027,16 +2306,39 @@
       });
     }
 
-    m.querySelector('#tv-img-save').onclick = () => {
+    m.querySelector('#tv-img-save').onclick = async () => {
       if (urlBad) return toast('这张图还没加载成功，换一个链接或上传本地图片', 'err');
       const next = pending || def;
       if (!next) return toast('还没有选择图片', 'err');
       let old = '';
-      if (kind === 'cover') { old = trip.cover || ''; trip.cover = next; trip.coverMoods = picked.slice(); }
-      else { old = item.photo || ''; item.photo = next; }
+      let oldPos = null;
+      let oldMoods = null;
+      const finalPos = normPos(pos);
+      const apply = url => {
+        if (kind === 'cover') { trip.cover = url; trip.coverPos = finalPos; trip.coverMoods = picked.slice(); }
+        else { item.photo = url; item.photoPos = finalPos; }
+      };
+      if (kind === 'cover') { old = trip.cover || ''; oldPos = trip.coverPos; oldMoods = trip.coverMoods; }
+      else { old = item.photo || ''; oldPos = item.photoPos; }
+      apply(next);
       if (!persist()) {
-        if (kind === 'cover') trip.cover = old; else item.photo = old;
-        return toast('图片太大，本机存储放不下，换一张小一点的试试', 'err');
+        // 本机配额不够时自动再压一档重试（只针对本地图片，链接无法压缩）
+        if (/^data:image\//.test(next)) {
+          const small = await shrinkDataUrl(next, 640, 0.5);
+          if (small && small.length < next.length) {
+            apply(small);
+            if (persist()) {
+              App.closeModal();
+              render();
+              return toast('本机空间紧张，照片已自动压缩后保存', 'ok');
+            }
+          }
+        }
+        if (kind === 'cover') { trip.cover = old; trip.coverPos = oldPos; trip.coverMoods = oldMoods; }
+        else { item.photo = old; item.photoPos = oldPos; }
+        let used = '';
+        try { used = '（当前已占 ' + (JSON.stringify(state).length / 1024 / 1024).toFixed(1) + 'MB）'; } catch (e) { /* ignore */ }
+        return toast('浏览器本机存储已满' + used + '：删掉旧旅行册里的照片，或改用图片链接', 'err');
       }
       App.closeModal();
       render();
@@ -2151,8 +2453,9 @@
       }
       t.days.forEach(d => { if (d.activities) d.activities.sort((x, y) => (x.time || '').localeCompare(y.time || '')); });
       t.expenses.forEach(e => { if (e.activityId === next.id) e.day = targetDay; });
-      persist(); App.closeModal(); render();
-      toast(editing ? '行程已更新' : '行程已添加', 'ok');
+      const saved = persist();
+      App.closeModal(); render();
+      if (saved) toast(editing ? '行程已更新' : '行程已添加', 'ok');
     };
   }
 
@@ -2357,10 +2660,10 @@
         target = Object.assign({ id: uid('e') }, patch);
         t.expenses.push(target);
       }
-      persist();
+      const saved = persist();
       syncRecord(target);
       App.closeModal(); render();
-      toast(editing ? '账单已更新' : '已记入旅行账本', 'ok');
+      if (saved) toast(editing ? '账单已更新' : '已记入旅行账本', 'ok');
     };
   }
 
@@ -2614,8 +2917,21 @@
     const p = s.pairs.find(x => x.id === mid);
     if (!p) return null;
     const c = THEME_COLORS[state.theme] || THEME_COLORS.bloom;
-    const items = p.items.slice(0, 18);
-    const W = 760, H = Math.max(420, 330 + Math.max(1, items.length) * 54);
+    /* 明细按日期分组：全部显示，不再截断；日期能对上行程天的才标 DAY N */
+    const all = p.items.slice().sort((a, b) => String(a.exp.date).localeCompare(String(b.exp.date)));
+    const groups = [];
+    all.forEach(it => {
+      const date = String(it.exp.date || '');
+      const last = groups[groups.length - 1];
+      if (last && last.date === date) last.items.push(it);
+      else groups.push({ date: date, items: [it] });
+    });
+    const dayOf = date => {
+      const d = (t.days || []).find(dd => dd.date === date) || null;
+      return d ? { day: d.day, title: d.theme || d.city || '' } : null;
+    };
+    const contentH = groups.reduce((sum, gr) => sum + 44 + gr.items.length * 50 + 10, 0);
+    const W = 760, H = Math.max(440, 300 + contentH + 56);
     const canvas = document.createElement('canvas');
     const dpr = 2;
     canvas.width = W * dpr; canvas.height = H * dpr;
@@ -2661,26 +2977,61 @@
     g.strokeStyle = c.line;
     g.beginPath(); g.moveTo(68, 266); g.lineTo(W - 68, 266); g.stroke();
 
-    if (!items.length) {
+    function fit(text, maxW) {
+      let str = String(text == null ? '' : text);
+      if (g.measureText(str).width <= maxW) return str;
+      while (str.length > 1 && g.measureText(str + '…').width > maxW) str = str.slice(0, -1);
+      return str + '…';
+    }
+
+    if (!all.length) {
       g.fillStyle = c.faint;
       g.font = '14px "PingFang SC", sans-serif';
       g.fillText('这趟旅行没有和 ' + p.name + ' 之间的共同消费。', 68, 316);
+      return canvas;
     }
-    items.forEach((it, i) => {
-      const y = 306 + i * 54;
+
+    let y = 300;
+    groups.forEach(gr => {
+      const di = dayOf(gr.date);
+      const wd = WEEK[parseDate(gr.date).getDay()];
+      const tag = di ? ('DAY ' + di.day) : shortDate(gr.date);
+      const rightTxt = di ? shortDate(gr.date) + ' · ' + wd : wd;
+      g.font = '600 12px "PingFang SC", sans-serif';
+      const rw = g.measureText(rightTxt).width;
+      g.font = '700 15px "PingFang SC", sans-serif';
+      const tagW = g.measureText(tag).width;
+      const titleMax = W - 68 - (68 + tagW + 12) - rw - 24;
+
+      g.fillStyle = c.accent;
+      g.font = '700 15px "PingFang SC", sans-serif';
+      g.fillText(tag, 68, y);
+      if (di && di.title) {
+        g.fillStyle = c.ink;
+        g.font = '600 15px "PingFang SC", sans-serif';
+        g.fillText(fit(di.title, Math.max(40, titleMax)), 68 + tagW + 12, y);
+      }
       g.fillStyle = c.faint;
       g.font = '12px "PingFang SC", sans-serif';
-      g.fillText(shortDate(it.exp.date), 68, y);
-      g.fillStyle = c.ink;
-      g.font = '600 14px "PingFang SC", sans-serif';
-      g.fillText(String(it.exp.title || '').slice(0, 14), 118, y);
-      g.fillStyle = c.faint;
-      g.font = '12px "PingFang SC", sans-serif';
-      g.fillText((it.dir === 1 ? p.name : s.meName) + ' 应分摊 · 总额 ' + money(yuan(cents(it.exp.amount))), 118, y + 20);
-      g.fillStyle = it.dir === 1 ? c.accent2 : c.accent;
-      g.font = '600 15px "PingFang SC", sans-serif';
-      const txt = (it.dir === 1 ? '+' : '−') + money2(yuan(it.cents)).slice(1);
-      g.fillText(txt, W - 68 - g.measureText(txt).width, y);
+      g.fillText(rightTxt, W - 68 - rw, y);
+      y += 34;
+
+      gr.items.forEach(it => {
+        const amtTxt = (it.dir === 1 ? '+' : '−') + money2(yuan(it.cents)).slice(1);
+        g.font = '600 15px "PingFang SC", sans-serif';
+        const aw = g.measureText(amtTxt).width;
+        g.fillStyle = c.ink;
+        g.font = '600 14px "PingFang SC", sans-serif';
+        g.fillText(fit(it.exp.title, W - 68 - 68 - aw - 24), 68, y);
+        g.fillStyle = c.faint;
+        g.font = '12px "PingFang SC", sans-serif';
+        g.fillText((it.dir === 1 ? p.name : s.meName) + ' 应分摊 · 总额 ' + money(yuan(cents(it.exp.amount))), 68, y + 20);
+        g.fillStyle = it.dir === 1 ? c.accent2 : c.accent;
+        g.font = '600 15px "PingFang SC", sans-serif';
+        g.fillText(amtTxt, W - 68 - aw, y);
+        y += 50;
+      });
+      y += 10;
     });
 
     return canvas;
@@ -2722,6 +3073,11 @@
   if (typeof document !== 'undefined') {
     document.addEventListener('DOMContentLoaded', () => {
       if (state && state.view) render();
+    });
+    /* 页面切到后台 / 关闭时，把还在防抖里的最后一次修改立刻推云端 */
+    window.addEventListener('pagehide', flushCloud);
+    document.addEventListener('visibilitychange', () => {
+      if (document.visibilityState === 'hidden') flushCloud();
     });
   }
 })();

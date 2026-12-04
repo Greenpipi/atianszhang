@@ -329,114 +329,6 @@ const Store = {
     return db ? (db.bills || []) : [];
   },
 
-  /* 账户盘点：每个账户一行，balances 是「期间 → 金额」的 JSON，meta 是「期间 → 备注/盘点日期」。
-     云端表缺失时不回退本地，而是把数据暂存 localStorage，等建好表后自动迁移。 */
-  accountsMissing: false,
-  _accountLocalKey() { return 'fin_acct_' + (this.user ? this.user.email : 'anon'); },
-  _accountsLocalRead() {
-    try { return JSON.parse(localStorage.getItem(this._accountLocalKey()) || '[]'); }
-    catch (e) { return []; }
-  },
-  _accountsLocalWrite(rows) {
-    try { localStorage.setItem(this._accountLocalKey(), JSON.stringify(rows || [])); } catch (e) { /* 配额忽略 */ }
-  },
-  async listAccounts() {
-    if (this.mode === 'supabase' && this.user) {
-      try {
-        const rows = await this._listPaged('account_snapshots');
-        // 云端还没补 meta 列时，列表行不会带该字段；记下来让页面提示补列
-        if (rows.length && rows.every(r => !('meta' in r))) this._noCols.add('account_snapshots.meta');
-        this.accountsMissing = false;
-        const local = this._accountsLocalRead();
-        if (local.length) {
-          // 建表前暂存在本机的数据：建好表后补传云端，避免用户重录
-          let migrated = true;
-          for (const r of local) {
-            const { id, created_at, user_id, ...rest } = r;
-            try {
-              await this.sb.from('account_snapshots').insert({ ...rest, user_id: this.user.id });
-            } catch (e) { migrated = false; break; }
-          }
-          if (migrated) this._accountsLocalWrite([]);
-          this._noteWrite();
-          return await this._listPaged('account_snapshots');
-        }
-        return rows;
-      } catch (e) {
-        if (this._isTableErr(e)) { this.accountsMissing = true; return this._accountsLocalRead(); }
-        throw new Error(this._dbErr(e));
-      }
-    }
-    this.accountsMissing = false;
-    return this._accountsLocalRead();
-  },
-  async saveAccount(row) {
-    const clean = {
-      name: row.name || '',
-      type: row.type || '储蓄卡',
-      balances: row.balances || {},
-      sort: Number(row.sort) || 0,
-      meta: row.meta || {}
-    };
-    if (this.mode === 'supabase' && this.user && !this.accountsMissing) {
-      const write = async () => {
-        if (row.id) {
-          const p = this._stripNoCols('account_snapshots', clean);
-          const { error } = await this.sb.from('account_snapshots').update(p).eq('id', row.id);
-          if (error) throw error;
-          this._noteWrite();
-          return { ...row, ...clean };
-        }
-        const payload = this._stripNoCols('account_snapshots', { ...clean, user_id: this.user.id });
-        const { data, error } = await this.sb.from('account_snapshots').insert(payload).select().single();
-        if (error) throw error;
-        this._noteWrite();
-        return data;
-      };
-      try {
-        try {
-          return await write();
-        } catch (e) {
-          // 云端尚未补 meta 列时剥掉该列照常保存余额，其余字段不中断
-          if (this._isColErr(e)) {
-            const col = this._colName(e);
-            if (col) { this._noCols.add('account_snapshots.' + col); return await write(); }
-          }
-          throw e;
-        }
-      } catch (e) {
-        if (!this._isTableErr(e)) throw new Error(this._dbErr(e));
-        this.accountsMissing = true;
-      }
-    }
-    const rows = this._accountsLocalRead();
-    if (row.id) {
-      const i = rows.findIndex(x => x.id === row.id);
-      const next = { ...(i >= 0 ? rows[i] : {}), ...clean, id: row.id };
-      if (i >= 0) rows[i] = next; else rows.push(next);
-      this._accountsLocalWrite(rows);
-      return next;
-    }
-    const created = { ...clean, id: uid(), created_at: new Date().toISOString() };
-    rows.push(created);
-    this._accountsLocalWrite(rows);
-    return created;
-  },
-  async removeAccount(id) {
-    if (this.mode === 'supabase' && this.user && !this.accountsMissing) {
-      try {
-        const { error } = await this.sb.from('account_snapshots').delete().eq('id', id);
-        if (error) throw error;
-        this._noteWrite();
-        return;
-      } catch (e) {
-        if (!this._isTableErr(e)) throw new Error(this._dbErr(e));
-        this.accountsMissing = true;
-      }
-    }
-    this._accountsLocalWrite(this._accountsLocalRead().filter(x => x.id !== id));
-  },
-
   /* 批量删除（去重用）：一次删多个 id，100 个一批由调用方控制 */
   async removeMany(table, ids) {
     if (!ids || !ids.length) return 0;
@@ -457,6 +349,12 @@ const Store = {
   async insert(table, row) {
     if (this.mode === 'supabase') {
       try {
+        /* 暖启动阶段 user.id 可能还是 null（真实会话尚未恢复），
+           此时写入 user_id:null 会被 RLS 的 WITH CHECK 拒绝，先等会话恢复 */
+        if (!this.user || !this.user.id) {
+          try { await this.restoreSession(); } catch (e) { /* 网络问题就继续往下走，由下面的判断给出提示 */ }
+        }
+        if (!this.user || !this.user.id) throw new Error('登录状态已失效，请重新登录后再试');
         const { data, error } = await this.sb.from(table).insert(this._stripNoCols(table, { ...row, user_id: this.user.id })).select().single();
         if (error) {
           if (this._isColErr(error)) {
@@ -782,9 +680,7 @@ const Store = {
     const [ledgers, categories, records, budgets, templates] = await Promise.all([
       this.list('ledgers'), this.list('categories'), this.list('records'), this.list('budgets'), this.list('templates')
     ]);
-    let accounts = [];
-    try { accounts = await this.listAccounts(); } catch (e) { accounts = []; }
-    return { exported_at: new Date().toISOString(), mode: this.mode, ledgers, categories, records, budgets, templates, account_snapshots: accounts };
+    return { exported_at: new Date().toISOString(), mode: this.mode, ledgers, categories, records, budgets, templates };
   },
 
   async importAll(data, replace = false) {
@@ -798,17 +694,6 @@ const Store = {
         const row = { ...r };
         delete row.user_id; delete row.created_at;
         await this.insert(table, row);
-      }
-    }
-    const accts = data.account_snapshots || [];
-    if (accts.length) {
-      if (replace) {
-        for (const a of await this.listAccounts()) await this.removeAccount(a.id);
-      }
-      for (const r of accts) {
-        const row = { ...r };
-        delete row.id; delete row.user_id; delete row.created_at;
-        await this.saveAccount(row);
       }
     }
   }
