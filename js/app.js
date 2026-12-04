@@ -3990,12 +3990,16 @@ const App = {
     const sum = arr => arr.reduce((s, r) => s + (Number(r.amount) || 0), 0);
     const curTotal = sum(all.filter(inCur));
     const prevTotal = sum(all.filter(inPrev));
+    const periodRecs = all.filter(inCur);
+    // 近 6 月平均：以当前选择的期间为终点往前推 6 个月
+    const avgEnd = st.period === 'month' ? st.month : st.year + '-12';
     let avgSum = 0;
     for (let i = 0; i < 6; i++) {
-      const m = this._shiftMonth(thisMonth(), -i);
+      const m = this._shiftMonth(avgEnd, -i);
       avgSum += sum(all.filter(r => monthOf(r.date) === m));
     }
-    const top = all.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)).slice(0, 10);
+    const top = periodRecs.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0)).slice(0, 10);
+    const periodWord = st.period === 'month' ? '本月' : '本年';
     const pop = document.createElement('div');
     pop.className = 'wish-pop sub-pop';
     pop.id = 'wish-pop';
@@ -4006,9 +4010,9 @@ const App = {
         <div><span>${st.period === 'month' ? '上月' : '上年'}</span><b>${fmtMoney(prevTotal)}</b></div>
         <div><span>近6月平均</span><b>${fmtMoney(avgSum / 6)}</b></div>
       </div>
-      <div class="sp-sub">TOP10 金额</div>
+      <div class="sp-sub">TOP10 金额 · ${periodWord}</div>
       <div class="sp-top">
-        ${top.map(r => `<div class="sp-row"><span class="sp-date">${esc((r.date || '').slice(5))}</span><span class="sp-note">${esc(r.note || r.remark || '')}</span><b>${fmtMoney(r.amount, { plain: true })}</b></div>`).join('') || '<div class="sp-empty">暂无记录</div>'}
+        ${top.map(r => `<div class="sp-row"><span class="sp-date">${esc((r.date || '').slice(5))}</span><span class="sp-note">${esc(r.note || r.remark || '')}</span><b>${fmtMoney(r.amount, { plain: true })}</b></div>`).join('') || `<div class="sp-empty">${periodWord}暂无记录</div>`}
       </div>`;
     document.body.appendChild(pop);
     this._placeSubPop(pop, anchor);
