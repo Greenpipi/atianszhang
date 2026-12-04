@@ -3500,6 +3500,24 @@ const App = {
     pop.style.left = Math.max(8, Math.min(r.left, window.innerWidth - pw - 8)) + 'px';
     pop.style.top = Math.min(r.bottom + 6, Math.max(8, window.innerHeight - ph - 10)) + 'px';
   },
+  /* 小类总结浮层：优先放方块右侧，右侧放不下放左侧，避免盖住方块本身 */
+  _placeSubPop(pop, anchor) {
+    const gap = 12, pad = 8;
+    const r = anchor.getBoundingClientRect();
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = null, top = null;
+    if (r.right + gap + pw + pad <= vw) left = r.right + gap;
+    else if (r.left - gap - pw - pad >= 0) left = r.left - gap - pw;
+    if (left !== null) {
+      top = r.top + r.height / 2 - ph / 2;
+    } else {
+      left = Math.max(pad, Math.min(r.left, vw - pw - pad));
+      top = r.top - gap - ph >= pad ? r.top - gap - ph : r.bottom + gap;
+    }
+    pop.style.left = Math.round(Math.max(pad, Math.min(left, vw - pw - pad))) + 'px';
+    pop.style.top = Math.round(Math.max(pad, Math.min(top, vh - ph - pad))) + 'px';
+  },
   _bindWishPopOut(pop, anchor) {
     this._wpOut = e => { if (!pop.contains(e.target) && !anchor.contains(e.target)) this.closeWishPop(); };
     this._wpKey = e => { if (e.key === 'Escape') this.closeWishPop(); };
@@ -3600,6 +3618,8 @@ const App = {
 
     let income = 0, expense = 0;
     inPeriod.forEach(r => { const v = Number(r.amount) || 0; if (kindOfRec(r) === 'income') income += v; else expense += v; });
+    const expenseRecs = inPeriod.filter(r => kindOfRec(r) !== 'income');
+    const prevExpenseRecs = inPrev.filter(r => kindOfRec(r) !== 'income');
 
     // 分类占比
     const byCat = {};
@@ -3636,13 +3656,13 @@ const App = {
     const catMap = {};
     const ensureCat = name => catMap[name] || (catMap[name] = { name, amount: 0, prev: 0, subs: {} });
     const ensureSub = (c, name) => c.subs[name] || (c.subs[name] = { name, amount: 0, prev: 0 });
-    inPeriod.filter(r => kindOfRec(r) !== 'income').forEach(r => {
+    expenseRecs.forEach(r => {
       const v = Number(r.amount) || 0;
       const c = ensureCat(r.category || '未分类');
       c.amount += v;
       ensureSub(c, r.sub || '其他').amount += v;
     });
-    inPrev.filter(r => kindOfRec(r) !== 'income').forEach(r => {
+    prevExpenseRecs.forEach(r => {
       const v = Number(r.amount) || 0;
       const c = ensureCat(r.category || '未分类');
       c.prev += v;
@@ -3662,8 +3682,9 @@ const App = {
       .reduce((s, b) => s + (Number(b.amount) || 0), 0);
     const limit = st.period === 'month' ? monthLimit : annualLimit;
 
-    // 文字复盘
-    const topCats = cats.slice(0, 5);
+    // 文字复盘：月度看日均/环比，年度看月均/最高月/同比
+    const isMonth = st.period === 'month';
+    const reviewCats = cats;
     const topCat = cats[0] || null;
     const topSub = topCat && topCat.subs[0] ? topCat.subs[0] : null;
     let inc = null, dec = null;
@@ -3673,29 +3694,56 @@ const App = {
       if (d < 0 && (!dec || d < dec.d)) dec = { cat: c.name, sub: s.name, d, amount: s.amount, prev: s.prev };
     }));
     const hasPrev = inPrev.length > 0;
-    const periodTitle = st.period === 'month' ? this._monthLabel(st.month) : st.year + '年';
-    let sumBudget, sumTop, sumChange;
+    const periodTitle = isMonth ? this._monthLabel(st.month) : st.year + '年';
+    const prevLabel = isMonth ? this._monthLabel(prevPeriod) : prevPeriod + '年';
+    const [py, pm] = isMonth ? st.month.split('-').map(Number) : [Number(st.year), 12];
+    const daysInMonth = isMonth ? new Date(py, pm, 0).getDate() : 0;
+    const expenseCount = expenseRecs.length;
+    const dailyAvg = isMonth ? expense / Math.max(1, daysInMonth) : 0;
+    const nowDate = new Date();
+    const elapsedMonths = isMonth ? 0 : (Number(st.year) === nowDate.getFullYear() ? nowDate.getMonth() + 1 : 12);
+    const monthlyAvg = isMonth ? 0 : expense / Math.max(1, elapsedMonths);
+    let bestMonth = null, activeMonths = 0;
+    if (!isMonth) {
+      const byMonth = {};
+      expenseRecs.forEach(r => { const k = monthOf(r.date); byMonth[k] = (byMonth[k] || 0) + (Number(r.amount) || 0); });
+      const entries = Object.entries(byMonth).sort((a, b) => b[1] - a[1]);
+      activeMonths = entries.length;
+      if (entries.length) bestMonth = { key: entries[0][0], amount: entries[0][1] };
+    }
+    const savingRate = income > 0 ? (income - expense) / income * 100 : null;
+    const periodWord = isMonth ? '本月' : '全年';
+    const compareWord = isMonth ? '上月' : '上年';
+    const nextWord = isMonth ? '下个月' : '明年';
+    let sumBudget, sumTop, sumChange, sumExtra;
     if (limit > 0) {
       const remain = limit - expense;
-      sumBudget = `${st.period === 'month' ? '本月' : '本年'}预算是 ${fmtMoney(limit)}，实际花费 ${fmtMoney(expense)}，${remain >= 0 ? '结余' : '超支'}了 ${fmtMoney(Math.abs(remain))}。`;
+      sumBudget = `${periodWord}预算是 ${fmtMoney(limit)}，实际花费 ${fmtMoney(expense)}，${remain >= 0 ? '结余' : '超支'}了 ${fmtMoney(Math.abs(remain))}。`;
     } else {
-      sumBudget = `${st.period === 'month' ? '本月' : '本年'}还没有设置预算，实际花费 ${fmtMoney(expense)}。`;
+      sumBudget = `${periodWord}还没有设置预算，实际花费 ${fmtMoney(expense)}。`;
     }
     if (topCat) {
       const subTxt = topSub ? `，其中【${esc(topSub.name)}】${fmtMoney(topSub.amount)}` : '';
-      sumTop = `梳理下来发现，花钱最多的地方是【${esc(topCat.name)}】${subTxt}，占总支出的 ${expense ? (topCat.amount / expense * 100).toFixed(1) : 0}%。`;
+      sumTop = `梳理下来发现，${periodWord}花钱最多的地方是【${esc(topCat.name)}】${subTxt}，占${periodWord}总支出的 ${expense ? (topCat.amount / expense * 100).toFixed(1) : 0}%。`;
     } else {
       sumTop = '本期还没有支出记录，先记几笔再来复盘吧。';
     }
     if (hasPrev && inc) {
       const pct = inc.prev > 0 ? '（+' + (inc.d / inc.prev * 100).toFixed(0) + '%）' : '';
-      sumChange = `变化最明显的是「${esc(inc.cat)} · ${esc(inc.sub)}」，较上期多花了 ${fmtMoney(inc.d)}${pct}，下个月可以优先关注这一项。`;
+      sumChange = `变化最明显的是「${esc(inc.cat)} · ${esc(inc.sub)}」，较${compareWord}多花了 ${fmtMoney(inc.d)}${pct}，${nextWord}可以优先关注这一项。`;
     } else if (hasPrev && dec) {
-      sumChange = `整体支出较上期减少 ${fmtMoney(Math.abs(dec.d))}，主要是「${esc(dec.cat)} · ${esc(dec.sub)}」降了下来，保持这个节奏就好。`;
+      sumChange = `整体支出较${compareWord}减少 ${fmtMoney(Math.abs(dec.d))}，主要是「${esc(dec.cat)} · ${esc(dec.sub)}」降了下来，保持这个节奏就好。`;
     } else if (hasPrev) {
-      sumChange = '本期各类目支出与上期基本持平，继续保持。';
+      sumChange = `本期各类目支出与${compareWord}基本持平，继续保持。`;
     } else {
-      sumChange = '这是第一份复盘，先作为基线；下个月开始会自动对比变化。';
+      sumChange = `这是第一份复盘，先作为基线；${nextWord}开始会自动对比变化。`;
+    }
+    if (isMonth) {
+      sumExtra = `本月共 ${expenseCount} 笔支出，${daysInMonth} 天日均 ${fmtMoney(dailyAvg)}。`;
+    } else {
+      sumExtra = bestMonth
+        ? `全年共 ${expenseCount} 笔支出，月均 ${fmtMoney(monthlyAvg)}；最高是 ${Number(bestMonth.key.slice(5))} 月（${fmtMoney(bestMonth.amount)}），有支出的月份 ${activeMonths} 个。`
+        : '全年暂无支出记录。';
     }
 
     const openCat = st.openCat === null ? ((cats[0] && cats[0].name) || '') : st.openCat;
@@ -3737,17 +3785,24 @@ const App = {
 
         <div class="stats-main">
           <div class="card review-card">
-            <div class="review-title">📒【${periodTitle}】账单复盘</div>
+            <div class="review-head">
+              <div class="review-title">📒【${periodTitle}】${isMonth ? '月度' : '年度'}账单复盘</div>
+              <span class="review-badge ${isMonth ? 'month' : 'year'}">${isMonth ? 'MONTHLY' : 'YEARLY'}</span>
+            </div>
+            <div class="review-scope">统计范围：${periodTitle} · 对比 ${prevLabel}</div>
             <div class="review-kpis">
               <div class="review-kpi"><span>💰 总收入</span><b>${fmtMoney(income)}</b></div>
               <div class="review-kpi"><span>💸 总支出</span><b>${fmtMoney(expense)}</b></div>
+              <div class="review-kpi"><span>${isMonth ? '📅 日均支出' : '📅 月均支出'}</span><b>${fmtMoney(isMonth ? dailyAvg : monthlyAvg)}</b></div>
+              <div class="review-kpi"><span>🏦 结余率</span><b>${savingRate === null ? '—' : savingRate.toFixed(1) + '%'}</b></div>
             </div>
-            <div class="review-sep">——— 主要开销 ———</div>
+            <div class="review-sep">——— 各大项支出 ———</div>
             <div class="review-cats">
-              ${topCats.map(c => `<div class="review-cat"><span>${c.emoji} ${esc(c.name)}</span><b>${fmtMoney(c.amount)}</b></div>`).join('') || '<div class="review-empty">本期暂无支出</div>'}
+              ${reviewCats.map(c => `<div class="review-cat"><span>${c.emoji} ${esc(c.name)}</span><b>${fmtMoney(c.amount)}</b></div>`).join('') || '<div class="review-empty">本期暂无支出</div>'}
             </div>
             <div class="review-sep">——— 复盘小结 ———</div>
             <p class="review-sum">${sumBudget}</p>
+            <p class="review-sum">${sumExtra}</p>
             <p class="review-sum">${sumTop}</p>
             <p class="review-sum">${sumChange}</p>
           </div>
@@ -3890,7 +3945,7 @@ const App = {
         ${top.map(r => `<div class="sp-row"><span class="sp-date">${esc((r.date || '').slice(5))}</span><span class="sp-note">${esc(r.note || r.remark || '')}</span><b>${fmtMoney(r.amount, { plain: true })}</b></div>`).join('') || '<div class="sp-empty">暂无记录</div>'}
       </div>`;
     document.body.appendChild(pop);
-    this._placeWishPop(pop, anchor);
+    this._placeSubPop(pop, anchor);
   },
 
   /* ---------- 账户快照 ---------- */
