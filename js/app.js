@@ -3000,7 +3000,7 @@ const App = {
             </div>
             <div class="wish-imgbox" data-act="img" title="${imgs.length ? '点击查看大图' : (r._imgLoaded === true ? '点击添加图片' : '图片加载中')}">
               ${imgs.length
-                ? '<img src="' + esc(this.thumbUrl(imgs[0], 200)) + '" data-full="' + esc(imgs[0]) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '')
+                ? '<img src="' + esc(this.cardThumbOf(imgs[0]) || imgs[0]) + '" alt="" loading="lazy" decoding="async">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '')
                 : (r._imgLoaded === true
                     ? '<span class="wi-ph"><svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round"><path d="M3 8.5A2.5 2.5 0 0 1 5.5 6h1.7l1.4-2h6.8l1.4 2h1.7A2.5 2.5 0 0 1 21 8.5v8A2.5 2.5 0 0 1 18.5 19h-13A2.5 2.5 0 0 1 3 16.5z"/><circle cx="12" cy="12.5" r="3.2"/></svg>添加图片</span>'
                     : '<span class="wi-loading"><i></i></span>')}
@@ -3011,7 +3011,7 @@ const App = {
         </div>
       </div>`;
     }).join('');
-    this.bindThumbImgs(grid);
+    this.cacheWishThumbs(items);
 
     grid.querySelectorAll('.wish-card').forEach(card => {
       const rid = card.dataset.wid;
@@ -3058,6 +3058,80 @@ const App = {
     const one = r.image || r.image_url || r.img || '';
     return typeof one === 'string' && one.trim() ? [one.trim()] : [];
   },
+  /* 卡片小图本地缓存：把看过的链接图压成 176px 的 dataURL 存在 localStorage，
+     下次打开（包括 Ctrl+F5 强刷）直接出图，不用再请求原站。图床不允许跨域时自动跳过。 */
+  _thumbStoreKey: 'fin_card_thumbs_v1',
+  loadThumbs() {
+    if (this._thumbs) return this._thumbs;
+    try { this._thumbs = JSON.parse(localStorage.getItem(this._thumbStoreKey) || '{}') || {}; }
+    catch (e) { this._thumbs = {}; }
+    return this._thumbs;
+  },
+  saveThumbs() {
+    try {
+      const t = this._thumbs || {};
+      const keys = Object.keys(t);
+      if (keys.length > 240) keys.slice(0, keys.length - 240).forEach(k => { delete t[k]; });
+      localStorage.setItem(this._thumbStoreKey, JSON.stringify(t));
+    } catch (e) {
+      // 配额超限：丢掉一半重试一次，失败就放弃缓存
+      try {
+        const t = this._thumbs || {};
+        Object.keys(t).slice(0, Math.ceil(Object.keys(t).length / 2)).forEach(k => { delete t[k]; });
+        localStorage.setItem(this._thumbStoreKey, JSON.stringify(t));
+      } catch (e2) { /* ignore */ }
+    }
+  },
+  cardThumbOf(src) {
+    if (!src || !/^https?:\/\//i.test(src)) return '';
+    const t = this.loadThumbs();
+    return t && t[src] ? t[src] : '';
+  },
+  async cacheCardThumb(src) {
+    if (!src || !/^https?:\/\//i.test(src) || this.cardThumbOf(src)) return;
+    this._thumbJobs = this._thumbJobs || new Set();
+    if (this._thumbJobs.has(src)) return;
+    this._thumbJobs.add(src);
+    try {
+      const resp = await fetch(src, { mode: 'cors', credentials: 'omit' });
+      if (!resp.ok) return;
+      const blob = await resp.blob();
+      let img = null, objUrl = '';
+      if (window.createImageBitmap) {
+        img = await createImageBitmap(blob);
+      } else {
+        objUrl = URL.createObjectURL(blob);
+        img = await new Promise((res, rej) => { const i = new Image(); i.onload = () => res(i); i.onerror = rej; i.src = objUrl; });
+      }
+      const S = 176;
+      const c = document.createElement('canvas');
+      c.width = c.height = S;
+      const g = c.getContext('2d');
+      const w = img.width || img.naturalWidth, h = img.height || img.naturalHeight;
+      if (!w || !h) return;
+      const scale = Math.max(S / w, S / h);
+      const dw = w * scale, dh = h * scale;
+      g.drawImage(img, (S - dw) / 2, (S - dh) / 2, dw, dh);
+      if (img.close) img.close();
+      if (objUrl) URL.revokeObjectURL(objUrl);
+      const data = c.toDataURL('image/jpeg', 0.72);
+      if (data && data.length < 60000) { this.loadThumbs()[src] = data; this.saveThumbs(); }
+    } catch (e) { /* 跨域或解码失败：保持直接用原图 */ }
+    finally { this._thumbJobs.delete(src); }
+  },
+  cacheWishThumbs(recs) {
+    const todo = [];
+    (recs || []).forEach(r => {
+      const src = (this.recImages(r)[0] || '');
+      if (src && /^https?:\/\//i.test(src) && !this.cardThumbOf(src) && todo.indexOf(src) < 0) todo.push(src);
+    });
+    let i = 0;
+    const step = () => {
+      if (i >= todo.length || i >= 30) return;
+      this.cacheCardThumb(todo[i++]).then(() => { if (i < todo.length && i < 30) setTimeout(step, 80); });
+    };
+    step();
+  },
   /* 卡片只要 88px 的小图，没必要下几 MB 原图：
      按常见图床的缩放规则把地址换成 200px 缩略图，认不出的图床原样返回。
      点开大图仍用原链接，清晰度不受影响。 */
@@ -3091,14 +3165,6 @@ const App = {
       }
       return src;
     } catch (e) { return src; }
-  },
-  /* 缩略图地址不被图床接受（404/403）时，自动退回原图，保证不会变空白 */
-  bindThumbImgs(root) {
-    (root || document).querySelectorAll('.wish-imgbox img[data-full]').forEach(img => {
-      if (img._fbBound) return;
-      img._fbBound = true;
-      img.onerror = () => { img.onerror = null; img.src = img.dataset.full; };
-    });
   },
   /* 图片按需加载：records 列表查询已排除 images（base64 单张 60–120KB），
      只有真的要展示图片的地方（好物仓库、编辑弹窗、大图灯箱）才补一次，按记录标记 _imgLoaded。
@@ -3144,10 +3210,10 @@ const App = {
       if (!rec || !box) return;
       const imgs = this.recImages(rec);
       if (!imgs.length) return;
+      const src = this.cardThumbOf(imgs[0]) || imgs[0];
       const cur = box.querySelector('img');
-      if (cur && cur.dataset.full === imgs[0]) return;
-      box.innerHTML = '<img src="' + esc(this.thumbUrl(imgs[0], 200)) + '" data-full="' + esc(imgs[0]) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '');
-      this.bindThumbImgs(box);
+      if (cur && cur.getAttribute('src') === src) return;
+      box.innerHTML = '<img src="' + esc(src) + '" alt="" loading="lazy" decoding="async">' + (imgs.length > 1 ? '<span class="wi-cnt">1/' + imgs.length + '</span>' : '');
       box.title = '点击查看大图';
     });
   },
@@ -3185,8 +3251,8 @@ const App = {
     rec.images = next;
     const box = document.querySelector('.wish-card[data-wid="' + rid + '"] [data-act="img"]');
     if (box) {
-      box.innerHTML = '<img src="' + esc(this.thumbUrl(next[0], 200)) + '" data-full="' + esc(next[0]) + '" alt="" loading="lazy" decoding="async" referrerpolicy="no-referrer">' + (next.length > 1 ? '<span class="wi-cnt">1/' + next.length + '</span>' : '');
-      this.bindThumbImgs(box);
+      box.innerHTML = '<img src="' + esc(this.cardThumbOf(next[0]) || next[0]) + '" alt="" loading="lazy" decoding="async">' + (next.length > 1 ? '<span class="wi-cnt">1/' + next.length + '</span>' : '');
+      this.cacheCardThumb(next[0]);
       box.title = '点击查看大图';
     }
     this.toast('已添加 ' + added.length + ' 张图片', 'ok');
@@ -6462,7 +6528,7 @@ const App = {
     let edImgs = this.recImages(r);
     const renderImgGrid = () => {
       imgGrid.innerHTML = edImgs.length
-        ? edImgs.map((src, i) => '<div class="ri-cell"><img src="' + esc(this.thumbUrl(src, 200)) + '" alt=""><button type="button" class="ri-del" data-i="' + i + '" title="删除这张">✕</button></div>').join('')
+        ? edImgs.map((src, i) => '<div class="ri-cell"><img src="' + esc(this.cardThumbOf(src) || src) + '" alt=""><button type="button" class="ri-del" data-i="' + i + '" title="删除这张">✕</button></div>').join('')
         : '<span class="ph">暂无图片</span>';
       imgGrid.querySelectorAll('.ri-del').forEach(b => {
         b.onclick = async () => {
