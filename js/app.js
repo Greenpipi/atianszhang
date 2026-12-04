@@ -4155,7 +4155,7 @@ const App = {
                 </td>
                 <td class="num"><input class="acct-in" data-aid="${a.id}" data-pk="${period}" inputmode="decimal" value="${fmtCell(curV)}" placeholder="—" aria-label="${esc(a.name)} ${this._acctLabel(ac.mode, period)}余额"></td>
                 <td class="num acct-row-delta ${rowDelta > 0 ? 'up' : rowDelta < 0 ? 'down' : ''}" data-row-delta="${a.id}">${prevV ? (rowDelta >= 0 ? '+' : '-') + fmtMoney(Math.abs(rowDelta), { plain: true }) : '—'}</td>
-                <td><input type="date" class="acct-date" data-aid="${a.id}" value="${esc(meta.checked_at || '')}" aria-label="${esc(a.name)} 盘点日期"></td>
+                <td><input type="text" class="cal-input acct-date" data-aid="${a.id}" value="${esc(meta.checked_at || '')}" data-date="${esc(meta.checked_at || '')}" data-cal-mode="day" readonly placeholder="选择日期" aria-label="${esc(a.name)} 盘点日期"></td>
                 <td class="acct-note-cell"><input type="text" class="acct-note" data-aid="${a.id}" value="${esc(meta.note || '')}" placeholder="补充说明，如利率、备注…" maxlength="120" aria-label="${esc(a.name)} 备注"></td>
                 <td><button type="button" class="acct-del" data-del-acct="${a.id}" title="删除账户">✕</button></td>
               </tr>`;
@@ -4209,6 +4209,7 @@ const App = {
       inp.addEventListener('blur', () => this._saveAcctCell(el, inp));
     });
     el.querySelectorAll('.acct-date').forEach(inp => {
+      inp.addEventListener('click', () => this.openCalendar(inp, 'day'));
       inp.addEventListener('change', () => this._saveAcctMeta(el, inp.dataset.aid, { checked_at: inp.value }));
     });
     el.querySelectorAll('.acct-note').forEach(inp => {
@@ -4287,7 +4288,7 @@ const App = {
         meta.checked_at = todayStr();
         acc.meta[period] = meta;
         const dateInp = el.querySelector('.acct-date[data-aid="' + aid + '"]');
-        if (dateInp && !dateInp.value) dateInp.value = meta.checked_at;
+        if (dateInp && !dateInp.value) { dateInp.value = meta.checked_at; dateInp.dataset.date = meta.checked_at; }
       }
     }
     try {
@@ -4321,6 +4322,7 @@ const App = {
         <button class="btn btn-ghost" type="button" data-close>取消</button>
         <button class="btn btn-primary" type="button" data-yes>添加</button>
       </div>`);
+    this.enhanceSelects(m);
     const submit = async () => {
       const name = (m.querySelector('#acct-name').value || '').trim();
       if (!name) { this.toast('请输入账户名称', 'err'); return; }
