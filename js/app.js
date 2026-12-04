@@ -7099,6 +7099,7 @@ const App = {
       if (!sel._csel) this.buildCsel(sel);
       else this.syncCsel(sel);
     });
+    this._cselGc();
   },
   buildCsel(sel) {
     const wrap = document.createElement('div');
@@ -7127,7 +7128,10 @@ const App = {
     const pop = document.createElement('div'); pop.className = 'csel-pop';
     const opts = document.createElement('div'); opts.className = 'csel-opts';
     pop.appendChild(opts);
-    wrap.appendChild(btn); wrap.appendChild(pop);
+    wrap.appendChild(btn);
+    // 下拉浮层挂到 body：避免被弹窗的 overflow 裁掉
+    document.body.appendChild(pop);
+    pop._sel = sel;
 
     sel._csel = { wrap, btn, val, pop, opts };
 
@@ -7166,26 +7170,63 @@ const App = {
     if (o.wrap.classList.contains('open')) {
       const selOpt = o.opts.querySelector('.csel-opt.sel');
       if (selOpt) selOpt.scrollIntoView({ block: 'nearest' });
+      this._positionCsel(sel);
     }
   },
   toggleCsel(sel) {
-    if (sel._csel.wrap.classList.contains('open')) this.closeAllCsel(sel);
-    else this.openCsel(sel);
+    const o = sel._csel;
+    if (o && o.wrap.classList.contains('open')) {
+      o.wrap.classList.remove('open');
+      if (o.pop) o.pop.classList.remove('show');
+    } else {
+      this.openCsel(sel);
+    }
   },
   openCsel(sel) {
     this.closeAllCsel(sel);
-    const o = sel._csel; o.wrap.classList.add('open');
+    const o = sel._csel;
+    if (!o || !o.pop || !document.body.contains(o.pop)) return;
+    o.wrap.classList.add('open');
+    o.pop.classList.add('show');
+    this._positionCsel(sel);
     const selOpt = o.opts.querySelector('.csel-opt.sel');
     if (selOpt) selOpt.scrollIntoView({ block: 'nearest' });
+  },
+  _positionCsel(sel) {
+    const o = sel && sel._csel;
+    if (!o || !o.pop || !o.pop.classList.contains('show')) return;
+    const r = o.btn.getBoundingClientRect();
+    const pop = o.pop;
+    pop.style.minWidth = Math.round(r.width) + 'px';
+    const pw = pop.offsetWidth, ph = pop.offsetHeight;
+    const vw = window.innerWidth, vh = window.innerHeight;
+    let left = Math.max(8, Math.min(r.left, vw - pw - 8));
+    let top = r.bottom + 6;
+    if (top + ph > vh - 8 && r.top - 6 - ph >= 8) top = r.top - 6 - ph;
+    top = Math.max(8, Math.min(top, vh - ph - 8));
+    pop.style.left = Math.round(left) + 'px';
+    pop.style.top = Math.round(top) + 'px';
+  },
+  _cselGc() {
+    // 弹窗关闭后清掉已脱离文档的下拉浮层
+    document.querySelectorAll('.csel-pop').forEach(p => {
+      if (!p._sel || !document.contains(p._sel)) p.remove();
+    });
   },
   closeAllCsel(except) {
     const exWrap = except && except._csel ? except._csel.wrap : null;
     document.querySelectorAll('.csel.open').forEach(w => { if (w !== exWrap) w.classList.remove('open'); });
+    document.querySelectorAll('.csel-pop.show').forEach(p => {
+      if (!except || p._sel !== except) p.classList.remove('show');
+    });
   },
   _bindCselGlobalOnce() {
     if (this._cselBound) return; this._cselBound = true;
     document.addEventListener('click', () => this.closeAllCsel());
     document.addEventListener('keydown', e => { if (e.key === 'Escape') this.closeAllCsel(); });
+    const reposition = () => document.querySelectorAll('.csel.open').forEach(w => { const s = w.querySelector('select'); if (s) this._positionCsel(s); });
+    window.addEventListener('resize', reposition);
+    window.addEventListener('scroll', reposition, true);
   },
 
   /* 弹窗打开时冻结背景页面，滚轮在弹窗内滚动到边界也不再穿透到背景 */
@@ -7238,6 +7279,8 @@ const App = {
     // 只关最顶层弹窗（嵌套时底层编辑弹窗保持打开）
     const root = document.getElementById('modal-root');
     if (root.lastElementChild) root.lastElementChild.remove();
+    this.closeAllCsel();
+    this._cselGc();
     this.syncModalLock();
   },
 

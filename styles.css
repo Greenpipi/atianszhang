@@ -1026,15 +1026,15 @@ button.sc-row{cursor:pointer}
 .csel-arrow svg{width:18px;height:18px;display:block}
 .csel.open .csel-arrow{transform:rotate(180deg)}
 .csel-pop{
-  position:absolute;top:calc(100% + 6px);left:0;z-index:60;
-  min-width:100%;width:max-content;max-width:min(320px,calc(100vw - 32px));
+  position:fixed;top:0;left:0;z-index:260;
+  width:max-content;max-width:min(320px,calc(100vw - 16px));
   background:#fff;border:1px solid var(--line);border-radius:12px;
   box-shadow:0 12px 32px rgba(64,60,52,.12);padding:6px;
   max-height:264px;overflow:auto;
   opacity:0;transform:translateY(-6px) scale(.99);pointer-events:none;
   transition:opacity .16s ease,transform .16s ease;
 }
-.csel.open .csel-pop{opacity:1;transform:translateY(0) scale(1);pointer-events:auto}
+.csel-pop.show{opacity:1;transform:translateY(0) scale(1);pointer-events:auto}
 .csel-opts{display:flex;flex-direction:column;gap:2px}
 .csel-opt{
   padding:9px 12px;border-radius:8px;font-size:14px;color:var(--text);cursor:pointer;
