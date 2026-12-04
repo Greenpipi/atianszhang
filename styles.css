@@ -2971,3 +2971,37 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
   .budget-year{font-size:12.5px}
   .budget-in{width:72px}
 }
+
+/* ============ 账户盘点 v2：总览 + 盘点日期 + 备注 ============ */
+.acct-overview{margin-bottom:14px}
+.acct-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:10px}
+.acct-kpis>div{background:var(--line-soft);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.acct-kpis span{font-size:11.5px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.acct-kpis b{font-size:17px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ao-delta.up{color:var(--accent-deep)}
+.ao-delta.down{color:var(--danger)}
+.acct-summary-text{background:#FAF7F0;border:1px solid var(--line);border-radius:10px;padding:10px 12px;font-size:12.5px;line-height:1.75;color:var(--text)}
+.acct-inv{min-width:820px}
+.acct-inv th:nth-child(2),.acct-inv td:nth-child(2){width:140px}
+.acct-inv th:nth-child(3),.acct-inv td:nth-child(3){width:112px}
+.acct-inv th:nth-child(4),.acct-inv td:nth-child(4){width:138px}
+.acct-inv th:nth-child(6),.acct-inv td:nth-child(6){width:44px}
+.acct-inv .acct-name-btn b{max-width:160px}
+.acct-date,.acct-note{width:100%;box-sizing:border-box;height:32px;border:1px solid transparent;border-radius:8px;background:transparent;font-family:inherit;font-size:12.5px;color:var(--text);padding:0 6px;transition:border-color .15s,background .15s,box-shadow .15s}
+.acct-date{color:var(--muted);font-variant-numeric:tabular-nums}
+.acct-note::placeholder{color:#C9C1B4}
+.acct-date:hover,.acct-note:hover{border-color:var(--line)}
+.acct-date:focus,.acct-note:focus{outline:none;border-color:var(--primary);background:#fff;box-shadow:0 0 0 3px rgba(165,130,76,.12)}
+.acct-row-delta.up{color:var(--accent-deep)}
+.acct-row-delta.down{color:var(--danger)}
+.acct-total-note{text-align:right;font-size:11.5px;color:var(--muted);font-weight:400}
+@media (max-width:700px){
+  .acct-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .acct-summary-text{font-size:12px}
+  .acct-inv{min-width:760px}
+}
+.acct-inv th:nth-child(4),.acct-inv td:nth-child(4),
+.acct-inv th:nth-child(5),.acct-inv td:nth-child(5){text-align:left}
+.acct-inv .acct-name-cell{padding-right:12px!important}
+.acct-inv .acct-del{position:static;transform:none;opacity:1;font-size:12px;padding:4px 6px;color:var(--muted)}
+.acct-inv .acct-del:hover{color:var(--danger)}

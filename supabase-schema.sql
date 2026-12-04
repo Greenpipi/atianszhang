@@ -136,9 +136,13 @@ begin
     name text not null default '',
     type text not null default '储蓄卡',
     balances jsonb not null default '{}'::jsonb,
+    meta jsonb not null default '{}'::jsonb,
     sort integer not null default 0,
     created_at timestamptz not null default now()
   ) $ddl$;
+
+  -- 账户盘点：每期备注 / 盘点日期（meta = {"2026-H2":{"note":"","checked_at":"2026-12-04"}}）
+  execute $ddl$ alter table account_snapshots add column if not exists meta jsonb not null default '{}'::jsonb $ddl$;
 
   -- 账单标签列（多选标签，文本数组）
   execute $ddl$ alter table records add column if not exists tags text[] not null default '{}'::text[] $ddl$;

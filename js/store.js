@@ -329,7 +329,7 @@ const Store = {
     return db ? (db.bills || []) : [];
   },
 
-  /* 账户余额快照：每个账户一行，balances 是「期间 → 金额」的 JSON。
+  /* 账户盘点：每个账户一行，balances 是「期间 → 金额」的 JSON，meta 是「期间 → 备注/盘点日期」。
      云端表缺失时不回退本地，而是把数据暂存 localStorage，等建好表后自动迁移。 */
   accountsMissing: false,
   _accountLocalKey() { return 'fin_acct_' + (this.user ? this.user.email : 'anon'); },
@@ -344,6 +344,8 @@ const Store = {
     if (this.mode === 'supabase' && this.user) {
       try {
         const rows = await this._listPaged('account_snapshots');
+        // 云端还没补 meta 列时，列表行不会带该字段；记下来让页面提示补列
+        if (rows.length && rows.every(r => !('meta' in r))) this._noCols.add('account_snapshots.meta');
         this.accountsMissing = false;
         const local = this._accountsLocalRead();
         if (local.length) {
@@ -373,21 +375,35 @@ const Store = {
       name: row.name || '',
       type: row.type || '储蓄卡',
       balances: row.balances || {},
-      sort: Number(row.sort) || 0
+      sort: Number(row.sort) || 0,
+      meta: row.meta || {}
     };
     if (this.mode === 'supabase' && this.user && !this.accountsMissing) {
-      try {
+      const write = async () => {
         if (row.id) {
-          const { error } = await this.sb.from('account_snapshots').update(clean).eq('id', row.id);
+          const p = this._stripNoCols('account_snapshots', clean);
+          const { error } = await this.sb.from('account_snapshots').update(p).eq('id', row.id);
           if (error) throw error;
           this._noteWrite();
           return { ...row, ...clean };
         }
-        const { data, error } = await this.sb.from('account_snapshots')
-          .insert({ ...clean, user_id: this.user.id }).select().single();
+        const payload = this._stripNoCols('account_snapshots', { ...clean, user_id: this.user.id });
+        const { data, error } = await this.sb.from('account_snapshots').insert(payload).select().single();
         if (error) throw error;
         this._noteWrite();
         return data;
+      };
+      try {
+        try {
+          return await write();
+        } catch (e) {
+          // 云端尚未补 meta 列时剥掉该列照常保存余额，其余字段不中断
+          if (this._isColErr(e)) {
+            const col = this._colName(e);
+            if (col) { this._noCols.add('account_snapshots.' + col); return await write(); }
+          }
+          throw e;
+        }
       } catch (e) {
         if (!this._isTableErr(e)) throw new Error(this._dbErr(e));
         this.accountsMissing = true;

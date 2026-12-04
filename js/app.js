@@ -34,7 +34,7 @@ const App = {
     rentalMonth: thisMonth(),
     rentalScope: 'month',   // 出租屋统计范围：month 本月 / year 本年 / all 总计
     stats: { period: 'month', month: thisMonth(), year: String(new Date().getFullYear()), scope: 'ledger', cat: '日常支出', pie: 'expense', tab: 'analysis', openCat: null },
-    acct: { mode: 'half', end: null },   // 账户快照：半年 / 年度，end 为当前展示的最后一期
+    acct: { mode: 'half', end: null },   // 账户盘点：半年 / 年度，end 为当前展示的最后一期
     settingsLedgerType: 'personal',
     rating: 0,
     loading: false
@@ -520,7 +520,7 @@ const App = {
       const [ledgers, categories, records, budgets, templates, bills, accounts] = await Promise.all([
         Store.list('ledgers'), Store.list('categories'), Store.list('records'), Store.list('budgets'), Store.list('templates'),
         Store.listBills().catch(e => { console.warn('待办账单加载失败（不影响账册）', e); return []; }),
-        Store.listAccounts().catch(e => { console.warn('账户快照加载失败（不影响账册）', e); return []; })
+        Store.listAccounts().catch(e => { console.warn('账户盘点加载失败（不影响账册）', e); return []; })
       ]);
       let changed = false;
       if (!ledgers.length) {
@@ -2160,7 +2160,7 @@ const App = {
     } else if (route === 'stats') {
       eyebrow = 'ANALYTICS · ' + (this.state.stats && this.state.stats.month ? this.state.stats.month.replace('-', '.') : month.replace('-', '.'));
       title = '统计';
-      sub = '账单复盘、大类排行与账户快照';
+      sub = '账单复盘、大类排行与账户盘点';
     } else if (route === 'settings') {
       eyebrow = 'PREFERENCES · WORKSPACE';
       title = '设置';
@@ -3609,7 +3609,7 @@ const App = {
     const [y, m] = String(ym).split('-').map(Number);
     return y + '年' + m + '月';
   },
-  /* 顶部筛选条：Tab + 账本范围 + 周期（账户快照 Tab 只保留范围） */
+  /* 顶部筛选条：Tab + 账本范围 + 周期（账户盘点 Tab 只保留范围） */
   _statsFilterHTML(tabs) {
     const st = this.state.stats;
     const nowYear = new Date().getFullYear();
@@ -3666,7 +3666,7 @@ const App = {
 
     const tabs = `<div class="seg stats-tabseg">
       <button type="button" data-sttab="analysis" class="${st.tab === 'analysis' ? 'on' : ''}">收支分析</button>
-      <button type="button" data-sttab="acct" class="${st.tab === 'acct' ? 'on' : ''}">账户快照</button>
+      <button type="button" data-sttab="acct" class="${st.tab === 'acct' ? 'on' : ''}">账户盘点</button>
     </div>`;
 
     if (st.tab === 'acct') {
@@ -4014,7 +4014,7 @@ const App = {
     this._placeSubPop(pop, anchor);
   },
 
-  /* ---------- 账户快照 ---------- */
+  /* ---------- 账户盘点 ---------- */
   _acctCurrentKey(mode) {
     const d = new Date();
     if (mode === 'year') return String(d.getFullYear());
@@ -4063,30 +4063,51 @@ const App = {
     });
     return { income, expense, net: income - expense };
   },
+  _acctMetaOf(acc, period) {
+    return (acc && acc.meta && acc.meta[period]) || {};
+  },
+  _acctSummaryText(accounts, total, open, diff, checked, latest) {
+    if (!accounts.length) return '还没有账户。先添加账户，再录入本期余额、盘点日期和备注。';
+    const delta = total - open;
+    const pct = open ? delta / open * 100 : null;
+    const deltaTxt = open
+      ? `，较上期${delta >= 0 ? '增加' : '减少'} ${fmtMoney(Math.abs(delta))}${pct !== null ? '（' + (delta >= 0 ? '+' : '') + pct.toFixed(1) + '%）' : ''}`
+      : '';
+    const diffTxt = Math.abs(diff) < 1
+      ? '与记账推算基本一致。'
+      : `与记账推算差额 ${diff >= 0 ? '+' : '-'}${fmtMoney(Math.abs(diff), { plain: true })}，建议核对漏记、未入账或账户间转账。`;
+    return `本期共 ${accounts.length} 个账户，总资产 ${fmtMoney(total)}${deltaTxt}；已盘点 ${checked}/${accounts.length} 个${latest ? '，最近盘点 ' + latest : ''}。${diffTxt}`;
+  },
   _acctViewHTML() {
     const ac = this.state.acct;
     if (!ac.end) ac.end = this._acctCurrentKey(ac.mode);
     // 切换模式后旧 end 可能不是合法格式，重置为当前期
     if (ac.mode === 'year' && String(ac.end).indexOf('-H') >= 0) ac.end = this._acctCurrentKey('year');
     if (ac.mode !== 'year' && String(ac.end).indexOf('-H') < 0) ac.end = this._acctCurrentKey('half');
-    const periods = this._acctPeriods(ac.mode, ac.end);
+    const period = ac.end;
+    const prevKey = this._acctPrevKey(ac.mode, period);
     const accounts = (this.state.accounts || []).slice().sort((a, b) => (Number(a.sort) || 0) - (Number(b.sort) || 0));
     const curKey = this._acctCurrentKey(ac.mode);
-    const canNext = ac.end !== curKey;
+    const canNext = period !== curKey;
     const fmtCell = v => { const n = Number(v); return n ? n.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : ''; };
     const totalOf = key => accounts.reduce((s, a) => s + (Number((a.balances || {})[key]) || 0), 0);
-    const last = periods[periods.length - 1], prev = periods[periods.length - 2];
-    const open = totalOf(prev), actual = totalOf(last);
-    const netInfo = this._acctNet(ac.mode, last);
+    const open = totalOf(prevKey), actual = totalOf(period);
+    const netInfo = this._acctNet(ac.mode, period);
     const theory = open + netInfo.net;
     const diff = actual - theory;
+    const delta = actual - open;
+    const deltaPct = open ? delta / open * 100 : null;
+    const checkedCount = accounts.filter(a => this._acctMetaOf(a, period).checked_at).length;
+    const latest = accounts.map(a => this._acctMetaOf(a, period).checked_at).filter(Boolean).sort().pop() || '';
+    const missingMeta = Store.missingCol('account_snapshots', 'meta');
 
     return `<div class="card stats-acct-card">
       <div class="card-head">
-        <div><div class="card-title">账户余额快照</div><div class="card-sub">手动录入每个账户的期末余额 · 与收支记账自动对账</div></div>
+        <div><div class="card-title">账户盘点</div><div class="card-sub">记录每个账户的期末余额、盘点日期与备注 · 自动汇总并与记账对账</div></div>
         <button type="button" class="btn btn-primary" id="acct-add">＋ 添加账户</button>
       </div>
       ${Store.accountsMissing ? '<div class="acct-missing">云端尚未创建 account_snapshots 表，当前数据仅保存在本浏览器。请到「设置 → 云端同步」重新执行建表 SQL，完成后会自动迁移。</div>' : ''}
+      ${missingMeta ? '<div class="acct-missing">云端 account_snapshots 表还缺 meta 列，备注和盘点日期暂时只保存在本机。请在 Supabase 执行：<code>alter table public.account_snapshots add column if not exists meta jsonb not null default \'{}\'::jsonb;</code></div>' : ''}
       <div class="acct-toolbar">
         <div class="seg">
           <button type="button" data-acct-mode="half" class="${ac.mode === 'half' ? 'on' : ''}">半年</button>
@@ -4094,40 +4115,65 @@ const App = {
         </div>
         <div class="acct-pager">
           <button type="button" data-acct-nav="-1" title="往前">‹</button>
-          <span>截至 <b>${this._acctLabel(ac.mode, ac.end)}</b></span>
+          <span>盘点期间 <b>${this._acctLabel(ac.mode, period)}</b></span>
           <button type="button" data-acct-nav="1" title="往后" ${canNext ? '' : 'disabled'}>›</button>
         </div>
       </div>
+
+      <div class="acct-overview">
+        <div class="acct-kpis">
+          <div><span>本期总资产</span><b class="ao-total">${fmtMoney(actual)}</b></div>
+          <div><span>较上期</span><b class="ao-delta ${delta >= 0 ? 'up' : 'down'}">${open ? (delta >= 0 ? '+' : '-') + fmtMoney(Math.abs(delta), { plain: true }) + (deltaPct !== null ? '（' + (delta >= 0 ? '+' : '') + deltaPct.toFixed(1) + '%）' : '') : '—'}</b></div>
+          <div><span>已盘点</span><b class="ao-checked">${checkedCount}/${accounts.length}</b></div>
+          <div><span>最近盘点</span><b class="ao-latest">${latest || '—'}</b></div>
+        </div>
+        <div class="acct-summary-text" id="acct-summary-text">${this._acctSummaryText(accounts, actual, open, diff, checkedCount, latest)}</div>
+      </div>
+
       ${accounts.length ? `<div class="acct-scroll">
-        <table class="acct-table">
-          <thead><tr><th class="acct-th-name">账户</th>${periods.map(pk => `<th class="${pk === last ? 'cur' : ''}">${this._acctLabel(ac.mode, pk)}</th>`).join('')}</tr></thead>
+        <table class="acct-table acct-inv">
+          <thead><tr>
+            <th class="acct-th-name">账户</th>
+            <th class="num">本期余额</th>
+            <th class="num">较上期</th>
+            <th>盘点日期</th>
+            <th class="acct-th-note">备注</th>
+            <th></th>
+          </tr></thead>
           <tbody>
-            ${accounts.map((a, i) => `<tr class="acct-row">
-              <td class="acct-name-cell">
-                <button type="button" class="acct-name-btn" data-rename-acct="${a.id}" title="点击重命名">
-                  <i class="acct-dot" style="background:${PALETTE[i % PALETTE.length]}"></i>
-                  <span><b>${esc(a.name)}</b><em>${esc(a.type || '储蓄卡')}</em></span>
-                </button>
-                <button type="button" class="acct-del" data-del-acct="${a.id}" title="删除账户">✕</button>
-              </td>
-              ${periods.map(pk => `<td class="${pk === last ? 'cur' : ''}"><input class="acct-in" data-aid="${a.id}" data-pk="${pk}" inputmode="decimal" value="${fmtCell((a.balances || {})[pk])}" placeholder="—" aria-label="${esc(a.name)} ${this._acctLabel(ac.mode, pk)}"></td>`).join('')}
-            </tr>`).join('')}
+            ${accounts.map((a, i) => {
+              const meta = this._acctMetaOf(a, period);
+              const curV = Number((a.balances || {})[period]) || 0;
+              const prevV = Number((a.balances || {})[prevKey]) || 0;
+              const rowDelta = curV - prevV;
+              return `<tr class="acct-row" data-aid="${a.id}">
+                <td class="acct-name-cell">
+                  <button type="button" class="acct-name-btn" data-rename-acct="${a.id}" title="点击重命名">
+                    <i class="acct-dot" style="background:${PALETTE[i % PALETTE.length]}"></i>
+                    <span><b>${esc(a.name)}</b><em>${esc(a.type || '储蓄卡')}</em></span>
+                  </button>
+                </td>
+                <td class="num"><input class="acct-in" data-aid="${a.id}" data-pk="${period}" inputmode="decimal" value="${fmtCell(curV)}" placeholder="—" aria-label="${esc(a.name)} ${this._acctLabel(ac.mode, period)}余额"></td>
+                <td class="num acct-row-delta ${rowDelta > 0 ? 'up' : rowDelta < 0 ? 'down' : ''}" data-row-delta="${a.id}">${prevV ? (rowDelta >= 0 ? '+' : '-') + fmtMoney(Math.abs(rowDelta), { plain: true }) : '—'}</td>
+                <td><input type="date" class="acct-date" data-aid="${a.id}" value="${esc(meta.checked_at || '')}" aria-label="${esc(a.name)} 盘点日期"></td>
+                <td class="acct-note-cell"><input type="text" class="acct-note" data-aid="${a.id}" value="${esc(meta.note || '')}" placeholder="补充说明，如利率、备注…" maxlength="120" aria-label="${esc(a.name)} 备注"></td>
+                <td><button type="button" class="acct-del" data-del-acct="${a.id}" title="删除账户">✕</button></td>
+              </tr>`;
+            }).join('')}
           </tbody>
           <tfoot>
-            <tr class="acct-total-row"><td>合计资产</td>${periods.map(pk => `<td class="${pk === last ? 'cur' : ''} acct-total" data-pk="${pk}">${fmtMoney(totalOf(pk), { plain: true })}</td>`).join('')}</tr>
-            <tr class="acct-delta-row"><td>较上期</td>${periods.map((pk, i) => {
-              if (i === 0) return '<td data-delta-pk="' + pk + '">—</td>';
-              const cur = totalOf(pk), pr = totalOf(periods[i - 1]);
-              if (!pr) return '<td data-delta-pk="' + pk + '">—</td>';
-              const d = (cur - pr) / pr * 100;
-              return '<td data-delta-pk="' + pk + '" class="' + (d >= 0 ? 'up' : 'down') + '">' + (d >= 0 ? '+' : '') + d.toFixed(1) + '%</td>';
-            }).join('')}</tr>
+            <tr class="acct-total-row">
+              <td>合计资产</td>
+              <td class="num acct-total">${fmtMoney(actual, { plain: true })}</td>
+              <td colspan="4" class="acct-total-note">${accounts.length} 个账户 · 已盘点 ${checkedCount} 个</td>
+            </tr>
           </tfoot>
         </table>
-      </div>` : '<div class="empty acct-empty"><p>还没有账户，点右上角「添加账户」开始记录</p></div>'}
+      </div>` : '<div class="empty acct-empty"><p>还没有账户，点右上角「添加账户」开始盘点</p></div>'}
+
       <div class="acct-recon" data-net="${netInfo.net}">
         <div class="acct-recon-line">
-          <span>期初 ${this._acctLabel(ac.mode, prev)}</span><b class="ar-open">${fmtMoney(open)}</b>
+          <span>期初 ${this._acctLabel(ac.mode, prevKey)}</span><b class="ar-open">${fmtMoney(open)}</b>
           <span>+</span><span>记账净收支</span><b>${fmtMoney(netInfo.net)}</b>
           <span>=</span><span>理论期末</span><b class="ar-theory">${fmtMoney(theory)}</b>
         </div>
@@ -4162,56 +4208,106 @@ const App = {
       inp.addEventListener('keydown', e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } });
       inp.addEventListener('blur', () => this._saveAcctCell(el, inp));
     });
+    el.querySelectorAll('.acct-date').forEach(inp => {
+      inp.addEventListener('change', () => this._saveAcctMeta(el, inp.dataset.aid, { checked_at: inp.value }));
+    });
+    el.querySelectorAll('.acct-note').forEach(inp => {
+      inp.addEventListener('change', () => this._saveAcctMeta(el, inp.dataset.aid, { note: inp.value }));
+    });
     this._acctRecalc(el);
   },
   _acctRecalc(el) {
-    const totals = {};
-    el.querySelectorAll('.acct-in').forEach(inp => {
-      const k = inp.dataset.pk;
-      totals[k] = (totals[k] || 0) + (Number(String(inp.value).replace(/[^0-9.-]/g, '')) || 0);
+    const ac = this.state.acct;
+    const period = ac.end;
+    const prevKey = this._acctPrevKey(ac.mode, period);
+    const accounts = this.state.accounts || [];
+    const num = v => Number(String(v).replace(/[^0-9.-]/g, '')) || 0;
+    let total = 0;
+    el.querySelectorAll('.acct-in').forEach(inp => { total += num(inp.value); });
+    const totalCell = el.querySelector('.acct-total');
+    if (totalCell) totalCell.textContent = fmtMoney(total, { plain: true });
+
+    // 每个账户较上期
+    el.querySelectorAll('[data-row-delta]').forEach(cell => {
+      const aid = cell.dataset.rowDelta;
+      const acc = accounts.find(a => a.id === aid);
+      const inp = el.querySelector('.acct-in[data-aid="' + aid + '"]');
+      const cur = inp ? num(inp.value) : (Number((acc && acc.balances || {})[period]) || 0);
+      const prev = Number((acc && acc.balances || {})[prevKey]) || 0;
+      if (!prev) { cell.textContent = '—'; cell.className = 'num acct-row-delta'; return; }
+      const d = cur - prev;
+      cell.textContent = (d >= 0 ? '+' : '-') + fmtMoney(Math.abs(d), { plain: true });
+      cell.className = 'num acct-row-delta ' + (d >= 0 ? 'up' : 'down');
     });
-    const cells = [...el.querySelectorAll('.acct-total')];
-    cells.forEach((cell, i) => {
-      const pk = cell.dataset.pk;
-      cell.textContent = fmtMoney(totals[pk] || 0, { plain: true });
-      const dc = el.querySelector('[data-delta-pk="' + pk + '"]');
-      if (!dc) return;
-      if (i === 0) { dc.textContent = '—'; dc.className = ''; return; }
-      const pr = totals[cells[i - 1].dataset.pk] || 0;
-      if (!pr) { dc.textContent = '—'; dc.className = ''; return; }
-      const pct = ((totals[pk] || 0) - pr) / pr * 100;
-      dc.textContent = (pct >= 0 ? '+' : '') + pct.toFixed(1) + '%';
-      dc.className = pct >= 0 ? 'up' : 'down';
-    });
+
+    // 总览
+    const open = accounts.reduce((s, a) => s + (Number((a.balances || {})[prevKey]) || 0), 0);
+    const delta = total - open;
+    const deltaPct = open ? delta / open * 100 : null;
+    const checked = accounts.filter(a => this._acctMetaOf(a, period).checked_at).length;
+    const latest = accounts.map(a => this._acctMetaOf(a, period).checked_at).filter(Boolean).sort().pop() || '—';
+    const setText = (sel, txt, cls) => { const n = el.querySelector(sel); if (!n) return; n.textContent = txt; if (cls !== undefined) n.className = cls; };
+    setText('.ao-total', fmtMoney(total));
+    setText('.ao-delta', open ? (delta >= 0 ? '+' : '-') + fmtMoney(Math.abs(delta), { plain: true }) + (deltaPct !== null ? '（' + (delta >= 0 ? '+' : '') + deltaPct.toFixed(1) + '%）' : '') : '—', 'ao-delta ' + (delta >= 0 ? 'up' : 'down'));
+    setText('.ao-checked', checked + '/' + accounts.length);
+    setText('.ao-latest', latest);
+    const totalNote = el.querySelector('.acct-total-note');
+    if (totalNote) totalNote.textContent = accounts.length + ' 个账户 · 已盘点 ' + checked + ' 个';
+
+    // 对账
     const recon = el.querySelector('.acct-recon');
-    if (!recon || cells.length < 2) return;
-    const last = cells[cells.length - 1], prev = cells[cells.length - 2];
-    const actual = totals[last.dataset.pk] || 0, open = totals[prev.dataset.pk] || 0;
+    if (!recon) return;
     const net = Number(recon.dataset.net) || 0;
-    const theory = open + net, diff = actual - theory;
-    const set = (sel, txt) => { const n = recon.querySelector(sel); if (n) n.textContent = txt; };
-    set('.ar-open', fmtMoney(open));
-    set('.ar-theory', fmtMoney(theory));
-    set('.ar-actual', fmtMoney(actual));
+    const theory = open + net, diff = total - theory;
+    setText('.ar-open', fmtMoney(open));
+    setText('.ar-theory', fmtMoney(theory));
+    setText('.ar-actual', fmtMoney(total));
     const badge = recon.querySelector('.acct-diff');
     if (badge) {
       badge.textContent = '差额 ' + (diff >= 0 ? '+' : '-') + fmtMoney(Math.abs(diff), { plain: true });
       badge.className = 'acct-diff' + (Math.abs(diff) < 1 ? ' ok' : '');
     }
+    const st = el.querySelector('#acct-summary-text');
+    if (st) st.textContent = this._acctSummaryText(accounts, total, open, diff, checked, latest === '—' ? '' : latest);
   },
   async _saveAcctCell(el, inp) {
-    const aid = inp.dataset.aid, pk = inp.dataset.pk;
+    const aid = inp.dataset.aid;
+    const period = this.state.acct.end;
     const v = Number(String(inp.value).replace(/[^0-9.-]/g, '')) || 0;
     inp.value = v ? v.toLocaleString('zh-CN', { maximumFractionDigits: 2 }) : '';
     const acc = (this.state.accounts || []).find(a => a.id === aid);
     if (!acc) return;
     acc.balances = acc.balances || {};
-    acc.balances[pk] = v;
+    acc.balances[period] = v;
+    // 首次填余额自动带上今天的盘点日期，之后可手动改
+    if (v) {
+      acc.meta = acc.meta || {};
+      const meta = acc.meta[period] || {};
+      if (!meta.checked_at) {
+        meta.checked_at = todayStr();
+        acc.meta[period] = meta;
+        const dateInp = el.querySelector('.acct-date[data-aid="' + aid + '"]');
+        if (dateInp && !dateInp.value) dateInp.value = meta.checked_at;
+      }
+    }
     try {
       const saved = await Store.saveAccount(acc);
       if (saved && saved.id && !acc.id) acc.id = saved.id;
     } catch (e) {
       this.toast(e.message || '余额保存失败', 'err');
+    }
+    this._acctRecalc(el);
+  },
+  async _saveAcctMeta(el, aid, patch) {
+    const acc = (this.state.accounts || []).find(a => a.id === aid);
+    if (!acc) return;
+    const period = this.state.acct.end;
+    acc.meta = acc.meta || {};
+    acc.meta[period] = { ...(acc.meta[period] || {}), ...patch };
+    try {
+      await Store.saveAccount(acc);
+    } catch (e) {
+      this.toast(e.message || '备注保存失败', 'err');
     }
     this._acctRecalc(el);
   },
@@ -7349,9 +7445,13 @@ begin
     name text not null default '',
     type text not null default '储蓄卡',
     balances jsonb not null default '{}'::jsonb,
+    meta jsonb not null default '{}'::jsonb,
     sort integer not null default 0,
     created_at timestamptz not null default now()
   ) $ddl$;
+
+  -- 账户盘点：每期备注 / 盘点日期（meta = {"2026-H2":{"note":"","checked_at":"2026-12-04"}}）
+  execute $ddl$ alter table account_snapshots add column if not exists meta jsonb not null default '{}'::jsonb $ddl$;
 
   -- 账单标签列（多选标签，文本数组）
   execute $ddl$ alter table records add column if not exists tags text[] not null default '{}'::text[] $ddl$;
