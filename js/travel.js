@@ -2996,24 +2996,24 @@
       const di = dayOf(gr.date);
       const wd = WEEK[parseDate(gr.date).getDay()];
       const tag = di ? ('DAY ' + di.day) : shortDate(gr.date);
-      const rightTxt = di ? shortDate(gr.date) + ' · ' + wd : wd;
-      g.font = '600 12px "PingFang SC", sans-serif';
-      const rw = g.measureText(rightTxt).width;
+      const dateTxt = di ? (shortDate(gr.date) + ' ' + wd) : wd;
       g.font = '700 15px "PingFang SC", sans-serif';
       const tagW = g.measureText(tag).width;
-      const titleMax = W - 68 - (68 + tagW + 12) - rw - 24;
+      g.font = '12px "PingFang SC", sans-serif';
+      const dateW = g.measureText(dateTxt).width;
 
       g.fillStyle = c.accent;
       g.font = '700 15px "PingFang SC", sans-serif';
       g.fillText(tag, 68, y);
-      if (di && di.title) {
-        g.fillStyle = c.ink;
-        g.font = '600 15px "PingFang SC", sans-serif';
-        g.fillText(fit(di.title, Math.max(40, titleMax)), 68 + tagW + 12, y);
-      }
       g.fillStyle = c.faint;
       g.font = '12px "PingFang SC", sans-serif';
-      g.fillText(rightTxt, W - 68 - rw, y);
+      g.fillText(dateTxt, 68 + tagW + 10, y);
+      if (di && di.title) {
+        const themeX = 68 + tagW + 10 + dateW + 14;
+        g.fillStyle = c.ink;
+        g.font = '600 15px "PingFang SC", sans-serif';
+        g.fillText(fit(di.title, Math.max(40, W - 68 - themeX)), themeX, y);
+      }
       y += 34;
 
       gr.items.forEach(it => {
@@ -3023,9 +3023,10 @@
         g.fillStyle = c.ink;
         g.font = '600 14px "PingFang SC", sans-serif';
         g.fillText(fit(it.exp.title, W - 68 - 68 - aw - 24), 68, y);
+        const payerName = it.exp.payerId === 'me' ? s.meName : p.name;
         g.fillStyle = c.faint;
         g.font = '12px "PingFang SC", sans-serif';
-        g.fillText((it.dir === 1 ? p.name : s.meName) + ' 应分摊 · 总额 ' + money(yuan(cents(it.exp.amount))), 68, y + 20);
+        g.fillText(payerName + ' 付款 · ' + (it.dir === 1 ? p.name : s.meName) + ' 应分摊 · 总额 ' + money(yuan(cents(it.exp.amount))), 68, y + 20);
         g.fillStyle = it.dir === 1 ? c.accent2 : c.accent;
         g.font = '600 15px "PingFang SC", sans-serif';
         g.fillText(amtTxt, W - 68 - aw, y);
