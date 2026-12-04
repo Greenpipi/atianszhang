@@ -129,6 +129,17 @@ begin
     updated_at timestamptz not null default now()
   ) $ddl$;
 
+  -- 账户余额快照（每个账户一行，balances 存各期间期末余额 {"2026-H1": 12345}）
+  execute $ddl$ create table if not exists account_snapshots (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    name text not null default '',
+    type text not null default '储蓄卡',
+    balances jsonb not null default '{}'::jsonb,
+    sort integer not null default 0,
+    created_at timestamptz not null default now()
+  ) $ddl$;
+
   -- 账单标签列（多选标签，文本数组）
   execute $ddl$ alter table records add column if not exists tags text[] not null default '{}'::text[] $ddl$;
 
@@ -173,6 +184,7 @@ begin
   execute $ddl$ alter table banners    enable row level security $ddl$;
   execute $ddl$ alter table bills      enable row level security $ddl$;
   execute $ddl$ alter table travel_state enable row level security $ddl$;
+  execute $ddl$ alter table account_snapshots enable row level security $ddl$;
 
   execute $ddl$ drop policy if exists "own ledgers" on ledgers $ddl$;
   execute $ddl$ create policy "own ledgers" on ledgers for all
@@ -206,6 +218,10 @@ begin
   execute $ddl$ create policy "own travel_state" on travel_state for all
     using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
 
-  return 'done：8 张表已创建（含 banners、bills、travel_state），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
+  execute $ddl$ drop policy if exists "own account_snapshots" on account_snapshots $ddl$;
+  execute $ddl$ create policy "own account_snapshots" on account_snapshots for all
+    using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
+
+  return 'done：9 张表已创建（含 banners、bills、travel_state、account_snapshots），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
 end
 $fn$;
