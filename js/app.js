@@ -5047,15 +5047,23 @@ const App = {
           <span>${(RENTAL_META[g.key] || {}).emoji || '•'} ${esc(g.key)}</span>
           <em>${recs.length} 笔 · ${fmtMoney(g.total)}</em>
         </div>
-        <div class="cat-tip-cols"><span>名称</span><span>日期</span><span>金额</span><span>备注</span></div>
         <div class="cat-tip-list">
-          ${recs.map(r => `
-            <div class="cat-tip-row">
-              <span class="cat-tip-name">${esc(r.note || r.sub || '未命名')}</span>
-              <span class="cat-tip-date">${esc(String(r.date || '').replace(/-/g, '/'))}</span>
-              <span class="cat-tip-amt">${fmtMoney(r.amount)}</span>
-              <span class="cat-tip-note">${esc(r.remark || '—')}</span>
-            </div>`).join('')}
+          ${recs.map(r => {
+            const name = r.note || r.sub || '未命名';
+            const date = String(r.date || '').replace(/-/g, '/');
+            const note = r.remark || '';
+            return `
+            <div class="cat-tip-row" title="${esc(name + ' · ' + date + ' · ' + fmtMoney(r.amount) + (note ? ' · ' + note : ''))}">
+              <div class="cat-tip-line1">
+                <span class="cat-tip-name">${esc(name)}</span>
+                <span class="cat-tip-amt">${fmtMoney(r.amount)}</span>
+              </div>
+              <div class="cat-tip-line2">
+                <span class="cat-tip-date">${esc(date)}</span>
+                <span class="cat-tip-note">${esc(note || '—')}</span>
+              </div>
+            </div>`;
+          }).join('')}
         </div>`;
       tip.style.visibility = 'hidden';
       tip.style.opacity = '0';
@@ -5083,9 +5091,9 @@ const App = {
       chip.addEventListener('click', () => show(chip, g));
     });
 
-    // 页面滚动时收起，避免浮层和分类错位
+    // 页面滚动时收起，避免浮层和分类错位；浮层内部滚动（看更多账单）不收起
     if (this._catTipScrollOff) this._catTipScrollOff();
-    const onScroll = () => hide();
+    const onScroll = e => { if (!tip.contains(e.target)) hide(); };
     window.addEventListener('scroll', onScroll, true);
     this._catTipScrollOff = () => window.removeEventListener('scroll', onScroll, true);
   },
