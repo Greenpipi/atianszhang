@@ -939,6 +939,30 @@ const App = {
       .filter(r => monthOf(r.date) === month && r.category === category && r.sub === sub)
       .reduce((s, r) => s + (Number(r.amount) || 0), 0);
   },
+  /* 大类本月支出（不含收入） */
+  catMonthUsed(ledgerId, category, month) {
+    return this.recsOf(ledgerId)
+      .filter(r => monthOf(r.date) === month && r.category === category && (r.kind || this.kindOf(ledgerId, category)) !== 'income')
+      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+  },
+  /* 大类月预算：优先取大类自身的月预算，未设置时用小类月预算合计 */
+  budgetCatMonthly(ledgerId, catName) {
+    const c = this.catByName(ledgerId, catName);
+    if (!c) return 0;
+    const own = this.budgetOf(ledgerId, catName, '');
+    const ownV = own ? Number(own.amount) || 0 : 0;
+    if (ownV > 0) return ownV;
+    return (c.subs || []).reduce((s, sub) => {
+      const b = this.budgetOf(ledgerId, catName, sub);
+      return s + (b ? Number(b.amount) || 0 : 0);
+    }, 0);
+  },
+  /* 全账本月预算合计（收入类目不参与预算） */
+  budgetMonthlyPlan(ledgerId) {
+    return this.catsOf(ledgerId)
+      .filter(c => c.kind !== 'income')
+      .reduce((s, c) => s + this.budgetCatMonthly(ledgerId, c.name), 0);
+  },
 
   /* ---------- 月度汇总卡片 ---------- */
   monthSummary(ledgerId, month) {
@@ -5580,99 +5604,71 @@ const App = {
     this._catTipScrollOff = () => window.removeEventListener('scroll', onScroll, true);
   },
 
-  /* ---------- 视图：预算设置（年度总控 + 关注类目月度规划） ---------- */
+  /* ---------- 视图：预算设置（大类月预算 → 年预算推算 + 关注小类） ---------- */
   renderBudget() {
     const el = document.getElementById('view-budget');
     const lid = this.state.currentLedgerId;
     const month = thisMonth();
     const year = String(new Date().getFullYear());
     const ledgerName = this.curLedger() ? this.curLedger().name : '';
+    const cats = this.catsOf(lid).filter(c => c.kind !== 'income');
+    if (!(this._budgetOpen instanceof Set)) this._budgetOpen = new Set(cats[0] ? [cats[0].name] : []);
 
-    // 关注的类目 → 月度规划行（只渲染勾选过的；分类被删则自动跳过）
-    const rows = [];
-    const cats = this.catsOf(lid);
-    const catRank = c => { const i = cats.findIndex(x => x.name === c); return i < 0 ? 999 : i; };
-    const subRank = (c, s) => { const cs = this.catByName(lid, c); const subs = cs ? (cs.subs || []) : []; const i = subs.indexOf(s); return i < 0 ? 999 : i; };
+    // 关注的小类：过滤掉已删除/非法项
+    const followed = new Set();
     this.followKeys(lid).forEach(k => {
       const i = k.indexOf('::');
       if (i < 0) return;
       const cat = k.slice(0, i), sub = k.slice(i + 2);
       const c = this.catByName(lid, cat);
-      if (!c || !(c.subs || []).includes(sub)) return;
-      const b = this.budgetOf(lid, cat, sub);
-      const used = this.monthUsed(lid, cat, sub, month);
-      const limit = b ? Number(b.amount) || 0 : 0;
-      rows.push({ cat, sub, used, limit, id: b ? b.id : null, pct: limit > 0 ? used / limit : 0 });
+      if (c && sub && (c.subs || []).includes(sub)) followed.add(cat + '::' + sub);
     });
-    // 按分类管理里的原始顺序排（大类 → 小类），不按字面排序
-    rows.sort((a, b) => (catRank(a.cat) - catRank(b.cat)) || (subRank(a.cat, a.sub) - subRank(b.cat, b.sub)));
+    const followedList = [];
+    cats.forEach(c => (c.subs || []).forEach(s => {
+      if (followed.has(c.name + '::' + s)) followedList.push({ cat: c.name, sub: s });
+    }));
 
-    // 年度总控
-    const sec = this.yearSummary(lid, year);
-    const annual = this.annualBudgetOf(lid, year);
-    const remain = annual - sec.expense;
-    const aPct = annual > 0 ? sec.expense / annual : 0;
+    const monthPlan = cats.reduce((s, c) => s + this.budgetCatMonthly(lid, c.name), 0);
+    const monthUsed = this.recsOf(lid)
+      .filter(r => monthOf(r.date) === month && (r.kind || this.kindOf(lid, r.category)) !== 'income')
+      .reduce((s, r) => s + (Number(r.amount) || 0), 0);
+    const yearUsed = this.yearSummary(lid, year).expense;
+    const yearPlan = monthPlan * 12;
+    const annualPct = yearPlan > 0 ? yearUsed / yearPlan : 0;
     const lvl = p => (p > 1 ? 'over' : p >= 0.8 ? 'warn' : '');
 
-    const monthLimitSum = rows.reduce((s, r) => s + r.limit, 0);
-    const monthUsedSum = rows.reduce((s, r) => s + r.used, 0);
-
     el.innerHTML = this.pageHeadHTML('budget') + `
-      <div class="card">
+      <div class="card budget-summary">
         <div class="card-head">
-          <div>
-            <div class="card-title">年度总控</div>
-            <div class="card-sub">${year} 年 · ${esc(ledgerName)} · 全部类目（含未关注）均计入</div>
-          </div>
-          <div class="yb-input">
-            <span>年度总预算</span>
-            <input class="budget-input" id="annual-input" type="number" min="0" step="100" value="${annual || ''}" placeholder="未设置">
-            <span>元</span>
-          </div>
+          <div><div class="card-title">预算总览</div><div class="card-sub">${year} 年 · ${esc(ledgerName)} · 大类月预算自动推算年预算</div></div>
         </div>
-        <div class="yb-metrics">
-          <div class="yb-metric"><span class="k">年度总预算</span><span class="v">${annual ? fmtMoney(annual, { plain: true }) : '未设置'}</span></div>
-          <div class="yb-metric"><span class="k">年度已用</span><span class="v ${annual ? lvl(aPct) : ''}">${fmtMoney(sec.expense, { plain: true })}</span></div>
-          <div class="yb-metric"><span class="k">年度剩余</span><span class="v ${annual && remain < 0 ? 'over' : ''}">${annual ? fmtMoney(remain, { plain: true }) : '—'}</span></div>
+        <div class="budget-metrics">
+          <div class="bm"><span>本月预算合计</span><b>${fmtMoney(monthPlan)}</b></div>
+          <div class="bm"><span>本月已用</span><b class="${monthPlan ? lvl(monthUsed / monthPlan) : ''}">${fmtMoney(monthUsed)}</b></div>
+          <div class="bm"><span>年度预算（推算）</span><b>${fmtMoney(yearPlan)}</b></div>
+          <div class="bm"><span>年度已用</span><b class="${yearPlan ? lvl(annualPct) : ''}">${fmtMoney(yearUsed)}</b></div>
         </div>
-        <div class="bar"><div class="bar-fill ${annual ? lvl(aPct) : ''}" style="width:${annual ? Math.min(100, aPct * 100) : 0}%"></div></div>
-        <div class="yb-hint ${annual ? lvl(aPct) : ''}">${annual
-          ? (aPct > 1 ? '年度总体进度 · 已超支 ' + Math.round((aPct - 1) * 100) + '%' : '年度总体进度 · 已用 ' + Math.round(aPct * 100) + '%')
-          : '设置年度总预算后即可查看总体进度'}</div>
+        <div class="bar"><div class="bar-fill ${yearPlan ? lvl(annualPct) : ''}" style="width:${yearPlan ? Math.min(100, annualPct * 100) : 0}%"></div></div>
+        <div class="yb-hint ${yearPlan ? lvl(annualPct) : ''}">${yearPlan
+          ? (annualPct > 1 ? '年度进度 · 已超支 ' + Math.round((annualPct - 1) * 100) + '%' : '年度进度 · 已用 ' + Math.round(annualPct * 100) + '%')
+          : '给大类填写月预算后，这里会自动推算年度预算'}</div>
       </div>
 
       <div class="card">
         <div class="card-head">
-          <div>
-            <div class="card-title">感兴趣的类目（月度规划）</div>
-            <div class="card-sub">只规划关注的类目 · 未关注类目仍计入年度已用 · ${month.replace('-', ' 年 ')} 月限额合计 ${fmtMoney(monthLimitSum, { plain: true })} / 已用 ${fmtMoney(monthUsedSum, { plain: true })}</div>
-          </div>
-          <button class="btn btn-ghost" id="pick-cats">
-            <svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.9" stroke-linecap="round" stroke-linejoin="round"><path d="M4 7h10M4 12h7M4 17h10"/><path d="M17.5 14.5 20 17l-2.5 2.5"/></svg>
-            选择关注类目
-          </button>
+          <div><div class="card-title">感兴趣的类目</div><div class="card-sub">点击小类右上角的 ❤️ 加入这里，再点一次取消 · 共 ${followedList.length} 个</div></div>
         </div>
-        <div style="overflow-x:auto">
-        <table class="tbl budget-tbl">
-          <thead><tr><th>关注类目</th><th>小类</th><th class="num">月度限额</th><th class="num">本月已用</th><th style="width:34%">进度</th></tr></thead>
-          <tbody>
-            ${rows.map(r => `
-            <tr data-bid="${r.id || ''}" data-cat="${esc(r.cat)}" data-sub="${esc(r.sub)}">
-              <td class="bc-cat">${esc(r.cat)}</td>
-              <td class="bc-sub">${esc(r.sub)}</td>
-              <td class="num bc-limit"><input class="budget-input" type="number" min="0" step="0.01" value="${r.limit || ''}" placeholder="不限" data-binput></td>
-              <td class="num bc-used ${r.limit > 0 ? lvl(r.pct) : ''}">${fmtMoney(r.used, { plain: true })}</td>
-              <td class="bc-prog">
-                ${r.limit > 0
-                  ? `<div class="bar"><div class="bar-fill ${lvl(r.pct)}" style="width:${Math.min(100, r.pct * 100)}%"></div></div>
-                     <div class="bar-note ${lvl(r.pct)}">${r.pct > 1 ? '已超支 ' + Math.round((r.pct - 1) * 100) + '%' : '已用 ' + Math.round(r.pct * 100) + '%'}</div>`
-                  : r.used > 0
-                    ? '<div class="bar blank"></div><div class="bar-note warn">未设置月度预算，建议补充</div>'
-                    : '<div class="bar blank"></div><div class="bar-note">—</div>'}
-              </td>
-            </tr>`).join('') || `<tr><td colspan="5" class="budget-empty">还没有关注类目 · 点右上角「选择关注类目」开始规划</td></tr>`}
-          </tbody>
-        </table>
+        ${followedList.length
+          ? `<div class="interest-grid">${followedList.map(x => this._budgetSubTileHTML(lid, x.cat, x.sub, true, true)).join('')}</div>`
+          : '<div class="interest-empty">还没有关注的类目。展开下方大类，点小类右上角的 ❤️ 就能固定到这里，方便每月快速查看和调整。</div>'}
+      </div>
+
+      <div class="card">
+        <div class="card-head">
+          <div><div class="card-title">大类预算</div><div class="card-sub">手动填写月预算，年预算 = 月预算 × 12 · 点击大类展开小类</div></div>
+        </div>
+        <div class="cat-list">
+          ${cats.map(c => this._budgetCatRowHTML(lid, c, followed)).join('') || '<div class="empty"><p>当前账本暂无支出类目</p></div>'}
         </div>
       </div>
 
@@ -5685,35 +5681,116 @@ const App = {
         </div>
       </div>`;
 
-    // 年度总预算
-    const ai = el.querySelector('#annual-input');
-    if (ai) ai.onchange = async () => {
-      const v = Math.max(0, parseFloat(ai.value) || 0);
-      const row = this.annualRow(lid, year);
-      try {
-        if (row) await Store.update('budgets', row.id, { amount: v });
-        else await Store.insert('budgets', { ledger_id: lid, category: BUDGET_ANNUAL, sub: year, amount: v, month: '', note: '' });
-        this.toast('年度总预算已更新', 'ok');
-        await this.loadData();
-      } catch (e) { this.toast(e.message, 'err'); }
-    };
-
-    // 月度限额
-    el.querySelectorAll('[data-binput]').forEach(inp => {
-      inp.onchange = async () => {
-        const tr = inp.closest('tr');
-        const cat = tr.dataset.cat, sub = tr.dataset.sub, bid = tr.dataset.bid;
-        const v = parseFloat(inp.value) || 0;
-        try {
-          if (bid) await Store.update('budgets', bid, { amount: v });
-          else if (v > 0) await Store.insert('budgets', { ledger_id: lid, category: cat, sub, amount: v });
-          this.toast(sub + ' 预算已更新', 'ok');
-          await this.loadData();
-        } catch (e) { this.toast(e.message, 'err'); }
+    el.querySelectorAll('.budget-cat-row').forEach(row => {
+      const toggle = () => {
+        const cat = row.dataset.bcat;
+        if (this._budgetOpen.has(cat)) this._budgetOpen.delete(cat);
+        else this._budgetOpen.add(cat);
+        this.renderBudget();
       };
+      row.onclick = e => { if (e.target.closest('input,button,label')) return; toggle(); };
+      row.onkeydown = e => { if (e.key === 'Enter' || e.key === ' ') { e.preventDefault(); toggle(); } };
     });
+    el.querySelectorAll('.budget-in').forEach(inp => {
+      inp.onclick = e => e.stopPropagation();
+      inp.onkeydown = e => { if (e.key === 'Enter') { e.preventDefault(); inp.blur(); } };
+      inp.onchange = () => this.saveBudgetCell(inp);
+    });
+    el.querySelectorAll('[data-heart-cat]').forEach(b => {
+      b.onclick = e => { e.stopPropagation(); this.toggleBudgetFollow(b.dataset.heartCat, b.dataset.heartSub); };
+    });
+  },
 
-    el.querySelector('#pick-cats').onclick = () => this.openFollowPicker();
+  /* 单个大类预算行（样式复用统计页大类排行） */
+  _budgetCatRowHTML(lid, c, followed) {
+    const month = thisMonth();
+    const own = this.budgetOf(lid, c.name, '');
+    const ownV = own ? Number(own.amount) || 0 : 0;
+    const monthly = this.budgetCatMonthly(lid, c.name);
+    const used = this.catMonthUsed(lid, c.name, month);
+    const pct = monthly > 0 ? used / monthly : 0;
+    const tone = pct > 1 ? 'over' : pct >= 0.8 ? 'warn' : '';
+    const open = this._budgetOpen.has(c.name);
+    return `<div class="cat-item budget-item${open ? ' open' : ''}">
+      <div class="cat-row budget-cat-row" data-bcat="${esc(c.name)}" role="button" tabindex="0" aria-expanded="${open}">
+        <span class="cat-emoji">${catEmoji(c.name)}</span>
+        <span class="cat-main">
+          <span class="cat-name-line"><b>${esc(c.name)}</b><span class="cat-share ${tone}">${monthly > 0 ? Math.round(pct * 100) + '%' : '未设预算'}</span></span>
+          <span class="cat-bar"><i class="${tone}" style="width:${monthly > 0 ? Math.min(100, pct * 100) : 0}%"></i></span>
+        </span>
+        <span class="budget-right">
+          <b class="budget-year">年 ${monthly > 0 ? fmtMoney(monthly * 12, { plain: true }) : '—'}</b>
+          <label class="budget-month">月 <input class="budget-in" type="number" min="0" step="0.01" value="${ownV || ''}" placeholder="${ownV ? '未设置' : (monthly > 0 ? '小类 ' + fmtShort(monthly) : '未设置')}" title="${ownV ? '大类月预算' : (monthly > 0 ? '未设置大类预算，当前按小类预算合计 ' + fmtMoney(monthly, { plain: true }) : '未设置')}" data-bcat="${esc(c.name)}" data-bsub=""></label>
+        </span>
+        <svg class="cat-chevron" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round"><path d="m6 9 6 6 6-6"/></svg>
+      </div>
+      <div class="cat-subs budget-subs" ${open ? '' : 'hidden'}>
+        ${(c.subs || []).map(s => this._budgetSubTileHTML(lid, c.name, s, followed.has(c.name + '::' + s), false)).join('') || '<div class="cat-empty">该大类下暂无小类</div>'}
+      </div>
+    </div>`;
+  },
+
+  /* 小类预算方块：月预算 → 年预算，右上角红心关注 */
+  _budgetSubTileHTML(lid, cat, sub, followed, showCat) {
+    const month = thisMonth();
+    const b = this.budgetOf(lid, cat, sub);
+    const monthly = b ? Number(b.amount) || 0 : 0;
+    const used = this.monthUsed(lid, cat, sub, month);
+    return `<div class="budget-sub-tile${followed ? ' followed' : ''}">
+      <div class="bst-head">
+        <span class="bst-name">${showCat ? catEmoji(cat) + ' ' + esc(cat) + ' · ' + esc(sub) : (subEmoji(sub) || catEmoji(cat)) + ' ' + esc(sub)}</span>
+        <button type="button" class="bst-heart${followed ? ' on' : ''}" data-heart-cat="${esc(cat)}" data-heart-sub="${esc(sub)}" title="${followed ? '取消关注' : '加入感兴趣的类目'}">♥</button>
+      </div>
+      <div class="bst-row"><label>月预算</label><input class="budget-in bst-in" type="number" min="0" step="0.01" value="${monthly || ''}" placeholder="未设置" data-bcat="${esc(cat)}" data-bsub="${esc(sub)}"></div>
+      <div class="bst-meta"><span>年 ${monthly ? fmtMoney(monthly * 12, { plain: true }) : '—'}</span><span class="${monthly && used > monthly ? 'over' : ''}">本月已用 ${fmtMoney(used, { plain: true })}</span></div>
+    </div>`;
+  },
+
+  async saveBudgetCell(inp) {
+    const lid = this.state.currentLedgerId;
+    if (!lid) return;
+    const cat = inp.dataset.bcat;
+    const sub = inp.dataset.bsub || '';
+    const v = Math.max(0, Math.round((parseFloat(inp.value) || 0) * 100) / 100);
+    const row = this.budgetOf(lid, cat, sub);
+    try {
+      if (row) {
+        await Store.update('budgets', row.id, { amount: v });
+        row.amount = v;
+      } else if (v > 0) {
+        const created = await Store.insert('budgets', { ledger_id: lid, category: cat, sub, amount: v, month: '', note: '' });
+        if (created) this.state.budgets.push(created);
+      }
+      await this.syncAnnualBudget(lid);
+      await this.loadData();
+      this.toast((sub || cat) + ' 预算已更新', 'ok');
+    } catch (e) { this.toast(e.message || '预算保存失败', 'err'); }
+  },
+
+  /* 年预算由大类月预算自动推算，并同步到 __annual__ 行，供首页/统计复用 */
+  async syncAnnualBudget(lid) {
+    const year = String(new Date().getFullYear());
+    const total = Math.round(this.budgetMonthlyPlan(lid) * 12 * 100) / 100;
+    const row = this.annualRow(lid, year);
+    if (row) {
+      if ((Number(row.amount) || 0) !== total) await Store.update('budgets', row.id, { amount: total });
+    } else if (total > 0) {
+      await Store.insert('budgets', { ledger_id: lid, category: BUDGET_ANNUAL, sub: year, amount: total, month: '', note: '' });
+    }
+  },
+
+  async toggleBudgetFollow(cat, sub) {
+    const lid = this.state.currentLedgerId;
+    if (!lid) return;
+    const key = cat + '::' + sub;
+    const keys = this.followKeys(lid);
+    const has = keys.includes(key);
+    const next = has ? keys.filter(k => k !== key) : [...keys, key];
+    try {
+      await this.saveFollowKeys(next);
+      await this.loadData();
+      this.toast(has ? '已取消关注' : '已加入感兴趣的类目', 'ok');
+    } catch (e) { this.toast(e.message || '关注设置保存失败', 'err'); }
   },
 
   /* 关注类目选择器（分类树，勾选后进入月度规划） */

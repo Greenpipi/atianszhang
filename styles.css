@@ -2926,3 +2926,42 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
   .cat-right .cat-delta{display:none}
   .review-kpi b{font-size:16px}
 }
+
+/* ============ 预算设置 v2：大类/小类月预算 → 年预算推算 ============ */
+.budget-summary .budget-metrics{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:12px;margin-bottom:14px}
+.budget-summary .bm{background:var(--line-soft);border-radius:10px;padding:10px 14px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.budget-summary .bm span{font-size:12px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.budget-summary .bm b{font-size:19px;font-weight:800;letter-spacing:-.2px;font-variant-numeric:tabular-nums;overflow:hidden;text-overflow:ellipsis}
+.budget-summary .bm b.warn{color:var(--warn)}
+.budget-summary .bm b.over{color:var(--danger)}
+.cat-share.warn{background:#FBEFE0;color:var(--warn)}
+.cat-share.over{background:#FBEAE7;color:var(--danger)}
+.cat-bar i.warn{background:var(--warn)}
+.cat-bar i.over{background:var(--danger)}
+.budget-right{display:flex;flex-direction:column;align-items:flex-end;gap:4px;flex:0 0 auto}
+.budget-year{font-size:13.5px;font-weight:800;font-variant-numeric:tabular-nums;white-space:nowrap;line-height:1.2}
+.budget-month{display:flex;align-items:center;gap:4px;font-size:10.5px;color:var(--muted);font-weight:600;white-space:nowrap}
+.budget-in{width:84px;height:28px;border:1px solid var(--line);border-radius:7px;background:#fff;text-align:right;font-family:inherit;font-size:12.5px;font-weight:700;color:var(--text);font-variant-numeric:tabular-nums;padding:0 6px;transition:border-color .15s,box-shadow .15s}
+.budget-in:focus{outline:none;border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
+.budget-subs{grid-template-columns:repeat(auto-fill,minmax(190px,1fr))}
+.budget-sub-tile{border:1px solid var(--line);border-radius:10px;background:#FBFDFE;padding:10px 12px;display:flex;flex-direction:column;gap:7px;min-width:0}
+.budget-sub-tile.followed{background:#FFF9F7;border-color:#E9CFC8}
+.bst-head{display:flex;align-items:center;justify-content:space-between;gap:6px}
+.bst-name{font-size:12.5px;font-weight:700;color:var(--text);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.bst-heart{border:0;background:transparent;color:#D8D0C4;font-size:16px;line-height:1;cursor:pointer;padding:2px 3px;transition:color .15s,transform .15s}
+.bst-heart:hover{transform:scale(1.12)}
+.bst-heart.on{color:#C05B4A}
+.bst-cat{font-size:10.5px;color:var(--muted);margin-top:-3px}
+.bst-row{display:flex;align-items:center;justify-content:space-between;gap:8px;font-size:11.5px;color:var(--muted)}
+.bst-row label{flex:0 0 auto}
+.bst-in{flex:1;width:auto;min-width:0;height:30px}
+.bst-meta{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.bst-meta .over{color:var(--danger);font-weight:600}
+.interest-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:10px}
+.interest-empty{font-size:12.5px;color:var(--muted);line-height:1.7;padding:6px 2px}
+@media (max-width:700px){
+  .budget-summary .budget-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .budget-subs,.interest-grid{grid-template-columns:1fr}
+  .budget-year{font-size:12.5px}
+  .budget-in{width:72px}
+}
