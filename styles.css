@@ -2968,59 +2968,107 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
 .bar-fill.ok{background:var(--accent-deep)}
 
 /* ---- 快乐基金：没花完的月度预算自动滚存的「快乐消费」 ---- */
-.happy-card .card-head{align-items:flex-start}
-.happy-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
-.happy-sum .hs{background:var(--line-soft);border-radius:10px;padding:9px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
-.happy-sum .hs span{font-size:11.5px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.happy-sum .hs b{font-size:17px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
-.happy-sum .hs b.warn{color:var(--warn)}
-.happy-sum .hs b.over{color:var(--danger)}
-.happy-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(235px,1fr));gap:10px}
-.happy-tile{border:1px solid var(--line);border-radius:12px;background:#FCFAF6;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0;transition:border-color .15s,background .15s}
-.happy-tile.warn{border-color:#E7D3B4;background:#FDFAF2}
-.happy-tile.over{border-color:#E3C4BD;background:#FDF5F3}
-.ht-head{display:flex;align-items:center;gap:6px}
-.ht-emoji{font-size:16px;line-height:1}
-.ht-name{flex:1;font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ht-edit{border:0;background:transparent;color:#C9C1B4;cursor:pointer;font-size:13px;line-height:1;padding:3px 5px;border-radius:6px}
+.happy-card{
+  background:linear-gradient(180deg,#FFFDF8 0%,#FFFFFF 46%);
+  border-color:#E6DFD3;
+}
+.happy-card .card-head{margin-bottom:14px}
+.happy-head{align-items:flex-start}
+.happy-eyebrow{font-family:"DM Mono",ui-monospace,monospace;font-size:9px;letter-spacing:.18em;color:var(--primary);margin-bottom:2px}
+.happy-title{font-family:"Fraunces","Songti SC","Noto Serif SC",serif;font-size:23px;font-weight:500;letter-spacing:-.01em;line-height:1.25;color:#2F2B24}
+.happy-add::before{content:"+";margin-right:6px;font-weight:800;font-size:14px;line-height:1}
+.happy-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:4px 0 16px;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
+.happy-kpis .hk{padding:10px 14px 11px;display:flex;flex-direction:column;gap:2px;min-width:0;border-left:1px solid var(--line-soft)}
+.happy-kpis .hk:first-child{border-left:0;padding-left:2px}
+.happy-kpis .hk span{font-family:"DM Mono",ui-monospace,monospace;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.happy-kpis .hk b{font-family:"Fraunces","Songti SC",serif;font-size:23px;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.happy-kpis .hk b.warn{color:var(--warn)}
+.happy-kpis .hk b.over{color:var(--danger)}
+.happy-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:12px}
+.happy-tile{
+  --tile-accent:var(--green);
+  position:relative;border:1px solid #E7E0D4;border-radius:14px;background:#FFFDF9;
+  padding:15px 16px 13px;display:flex;flex-direction:column;gap:10px;min-width:0;
+  box-shadow:inset 3px 0 0 var(--tile-accent),0 1px 2px rgba(64,60,52,.04);
+  transition:transform .18s ease,box-shadow .18s ease,border-color .18s ease;
+  animation:htIn .34s cubic-bezier(.22,.85,.34,1) both;
+}
+.happy-tile:hover{transform:translateY(-2px);border-color:#DDD3C2;box-shadow:inset 3px 0 0 var(--tile-accent),0 8px 22px rgba(64,60,52,.10)}
+.happy-tile.warn{--tile-accent:var(--warn);background:#FFFCF6}
+.happy-tile.over{--tile-accent:var(--danger);background:#FFF9F7}
+@keyframes htIn{from{opacity:0;transform:translateY(8px)}to{opacity:1;transform:none}}
+.ht-head{display:flex;align-items:flex-start;gap:9px}
+.ht-emoji{width:34px;height:34px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-size:17px;line-height:1;border-radius:11px;background:#F5EFE3;border:1px solid #EADFCC}
+.ht-titles{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
+.ht-name{font-size:14px;font-weight:800;line-height:1.35;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ht-subline{font-family:"DM Mono",ui-monospace,monospace;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht-edit{width:28px;height:28px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:8px;color:#B9B0A1;transition:background .15s,color .15s}
+.ht-edit svg{width:15px;height:15px}
 .ht-edit:hover{background:var(--primary-soft);color:var(--primary)}
-.ht-nums{display:flex;align-items:baseline;gap:6px;font-variant-numeric:tabular-nums;min-width:0}
-.ht-label{font-size:11px;color:var(--muted);font-weight:600;flex:0 0 auto}
-.ht-nums b{font-size:21px;font-weight:800;letter-spacing:-.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht-balance{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;min-width:0}
+.ht-nums{display:flex;flex-direction:column;gap:0;min-width:0}
+.ht-label{font-family:"DM Mono",ui-monospace,monospace;font-size:9px;letter-spacing:.12em;color:var(--muted)}
+.ht-nums b{font-family:"Fraunces","Songti SC",serif;font-size:27px;line-height:1.15;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ht-nums b.warn{color:var(--warn)}
 .ht-nums b.over{color:var(--danger)}
-.ht-bar{height:8px}
-.ht-meta{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
-.ht-meta .hot{color:var(--warn);font-weight:700}
-.ht-state{white-space:nowrap}
-.ht-state.warn{color:var(--warn);font-weight:700}
-.ht-state.over{color:var(--danger);font-weight:700}
-.ht-sub{font-size:10.5px;line-height:1.6;color:var(--muted);font-variant-numeric:tabular-nums}
-.ht-goal{font-size:10.5px;line-height:1.6;color:var(--muted);font-variant-numeric:tabular-nums;border-top:1px dashed var(--line);padding-top:6px}
-.ht-goal.ok{color:var(--accent-deep);font-weight:700}
-.happy-empty{background:#FBF8F2;border:1px dashed var(--line);border-radius:12px;padding:22px 18px;text-align:center}
-.happy-empty .he-emoji{font-size:26px;line-height:1;margin-bottom:8px}
-.happy-empty p{font-size:12.5px;line-height:1.8;color:var(--muted);max-width:520px;margin:0 auto 12px}
-.happy-tip{margin-top:12px;font-size:11.5px;line-height:1.7;color:var(--muted)}
-.happy-form{display:grid;gap:12px}
-.hy-emojis{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
-.hy-emoji{border:1px solid var(--line);background:#fff;border-radius:8px;width:30px;height:30px;font-size:15px;line-height:1;cursor:pointer}
-.hy-emoji:hover{border-color:var(--primary);background:var(--primary-soft)}
-.hy-cats{max-height:250px;overflow:auto;border:1px solid var(--line);border-radius:10px;background:#FCFAF6;padding:8px 10px}
-.hy-cat-group{padding:6px 0;border-bottom:1px dashed var(--line-soft)}
-.hy-cat-group:last-child{border-bottom:0}
-.hy-cat{display:flex;align-items:center;gap:6px;font-size:12.5px;font-weight:700;cursor:pointer}
-.hy-cat input{accent-color:var(--primary)}
-.hy-all{margin-left:auto;font-size:10.5px;font-weight:600;color:var(--muted)}
-.hy-subs{display:flex;flex-wrap:wrap;gap:4px 10px;padding:6px 0 0 20px}
-.hy-sub{display:inline-flex;align-items:center;gap:4px;font-size:11.5px;color:var(--text);cursor:pointer}
-.hy-sub input{accent-color:var(--primary)}
-.hy-none{font-size:11px;color:var(--muted)}
-.hy-cat-tip{margin-top:6px;font-size:10.5px;line-height:1.6;color:var(--muted)}
-@media (max-width:700px){
-  .happy-sum{grid-template-columns:repeat(2,minmax(0,1fr))}
+.ht-pill{flex:0 0 auto;padding:3px 9px;border-radius:999px;font-size:10px;font-weight:700;letter-spacing:.02em;white-space:nowrap;background:var(--green-soft);color:var(--green-deep);border:1px solid #DDE4D6}
+.ht-pill.warn{background:#FAF0E0;color:var(--warn);border-color:#EDDABD}
+.ht-pill.over{background:#FAEBE7;color:var(--danger);border-color:#EBCFC8}
+.ht-meter{display:flex;gap:3px;height:9px;margin-top:1px}
+.ht-meter i{flex:1;min-width:0;background:#EFE9DD;border-radius:3px;overflow:hidden}
+.ht-meter i span{display:block;height:100%;background:var(--primary);border-radius:3px;transition:width .45s cubic-bezier(.22,.85,.34,1)}
+.happy-tile.warn .ht-meter i span{background:var(--warn)}
+.happy-tile.over .ht-meter i span{background:var(--danger)}
+.ht-meta{display:flex;justify-content:space-between;gap:8px;font-family:"DM Mono",ui-monospace,monospace;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ht-meta .hot{color:var(--warn);font-weight:500}
+.ht-foot{display:flex;flex-wrap:wrap;gap:5px;padding-top:8px;border-top:1px dashed var(--line-soft);font-family:"DM Mono",ui-monospace,monospace;font-size:10px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ht-sep{color:#CFC7B8}
+.ht-goal{font-family:"DM Mono",ui-monospace,monospace;font-size:10px;line-height:1.6;color:var(--muted);font-variant-numeric:tabular-nums;background:#F8F4EC;border-radius:8px;padding:6px 9px}
+.ht-goal.ok{background:var(--green-soft);color:var(--green-deep);font-weight:500}
+.happy-empty{
+  position:relative;overflow:hidden;border:1px dashed #E0D6C5;border-radius:14px;
+  background:radial-gradient(120% 150% at 50% 0%,#FBF4E7 0%,#FFFDF8 62%);padding:34px 22px 28px;text-align:center;
+}
+.he-art{
+  width:78px;height:78px;margin:0 auto 14px;border-radius:50%;display:flex;align-items:center;justify-content:center;
+  background:radial-gradient(circle at 35% 30%,#FFF6E6,#F1E3CB);border:1px solid #E8DAC0;
+  box-shadow:0 10px 26px rgba(165,130,76,.14),inset 0 0 0 6px #FFFDF7;
+}
+.he-art span{font-size:32px;line-height:1;transform:rotate(-6deg)}
+.he-title{font-family:"Fraunces","Songti SC","Noto Serif SC",serif;font-size:19px;font-weight:500;letter-spacing:-.01em;color:#2F2B24;margin-bottom:6px}
+.happy-empty p{font-size:12.5px;line-height:1.85;color:var(--muted);max-width:480px;margin:0 auto 16px}
+.happy-tip{margin-top:14px;font-size:11.5px;line-height:1.7;color:var(--muted);padding-left:10px;border-left:2px solid var(--line-soft)}
+.happy-form{display:grid;gap:14px}
+.hy-grid2{display:grid;grid-template-columns:1fr 1fr;gap:14px}
+.hy-money{position:relative}
+.hy-money span{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-family:"Fraunces",serif;font-size:15px;color:var(--muted);pointer-events:none}
+.hy-money input{padding-left:28px;font-variant-numeric:tabular-nums;font-weight:700}
+.hy-emojis{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
+.hy-emoji{border:1px solid #E4DCCD;background:#fff;border-radius:9px;width:31px;height:31px;font-size:15px;line-height:1;cursor:pointer;transition:border-color .15s,background .15s,transform .15s}
+.hy-emoji:hover{border-color:var(--primary);background:var(--primary-soft);transform:translateY(-1px)}
+.hy-emoji.on{border-color:var(--primary);background:var(--primary-soft);box-shadow:0 0 0 2px rgba(165,130,76,.14)}
+.hy-cats{max-height:236px;overflow:auto;padding-right:4px;margin-bottom:0}
+.hy-cat-group .fp-subs{padding-left:22px}
+.hy-cat-tip{margin-top:6px;font-size:10.5px;line-height:1.65;color:var(--muted)}
+.hy-preview{display:flex;flex-wrap:wrap;align-items:baseline;gap:5px;background:#FAF5EA;border:1px solid #EFE5D2;border-radius:10px;padding:9px 12px;font-size:11.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.hy-preview b{font-family:"Fraunces","Songti SC",serif;font-size:16px;font-weight:500;color:#3B362E}
+.hy-preview .hp-k{font-family:"DM Mono",ui-monospace,monospace;font-size:9.5px;letter-spacing:.06em;color:var(--primary);margin-right:2px}
+.hy-modal-head{margin-bottom:14px}
+.hy-eyebrow{font-family:"DM Mono",ui-monospace,monospace;font-size:9px;letter-spacing:.18em;color:var(--primary);margin-bottom:3px}
+.hy-modal-title{font-family:"Fraunces","Songti SC","Noto Serif SC",serif;font-size:21px;font-weight:500;letter-spacing:-.01em;margin-bottom:0}
+@media (max-width:760px){
+  .happy-kpis{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .happy-kpis .hk:nth-child(3){border-left:0;padding-left:2px}
+  .happy-kpis .hk:nth-child(n+3){border-top:1px solid var(--line-soft)}
   .happy-grid{grid-template-columns:1fr}
+  .hy-grid2{grid-template-columns:1fr}
   .hy-cats{max-height:210px}
+  .happy-title{font-size:21px}
+}
+@media (prefers-reduced-motion:reduce){
+  .happy-tile{animation:none}
+  .happy-tile:hover{transform:none}
+  .ht-meter i span{transition:none}
 }
 @media (max-width:700px){
   .budget-summary .budget-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
