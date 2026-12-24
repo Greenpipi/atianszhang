@@ -21,24 +21,25 @@
 // 关注的类目（JSON 数组，元素形如 "大类::小类"）
 { category: '__follow__', sub: '', note: '["餐饮::早餐","交通::油费"]' }
 
-// 快乐基金（每个快乐项独立月存）
-{ category: '__happy__', sub: '', note: '{"items":[{"id","name","emoji","target","monthly","saved","acc","cat","sub"}]}' }
+// 快乐基金（滚存预算：类目集合 + 月预算 + 起始月）
+{ category: '__happy__', sub: '', note: '{"items":[{"id","name","emoji","monthly","startMonth","target","keys":["大类::小类","大类::"]}]}' }
 ```
 
 常量在 `app.js` 顶部：`BUDGET_ANNUAL` / `BUDGET_FOLLOW` / `BUDGET_HAPPY` / `isBudgetMeta(b)`
 
 **铁律**：所有遍历 `budgets` 的地方（`budgetAlerts()` 等）都必须用 `!isBudgetMeta(b)` 过滤，否则标记行会被当成预算参与计算。
 
-## 快乐基金（2026-12 新增）
+## 快乐基金（2026-12 新增，滚存预算）
 
-页面第二张卡。每个快乐项（旅游、买衣服…）独立设置目标金额与每月自动存入额，存够目标即高亮「可以花」。
+页面第二张卡。每个快乐项（旅游、买衣服…）= 每月预算 + **关联类目集合** + 起始月。余额完全从账本实时推导，不落库、不手动存钱。
 
-- **每月自动累计**：`happyAutoAccrue()` 在 `renderBudget()` 开头调用；`acc` 记录已累计到的月份，按月份差补存，幂等（`acc === thisMonth()` 时不再加）
-- **新建项** `acc=''` → 首次渲染立即存入一个月，给正反馈
-- **手动补存**：`openHappyTopup()` 直接加 `saved`，改动 `acc`
-- **花掉**：`openHappySpend()` 扣 `saved` 同时 `optimisticAdd()` 一笔支出，默认带出该项配置的 `cat/sub`
-- **编辑已存**：编辑弹窗里可直接修正 `saved`，不影响后续自动累计
-- 项结构：`{ id, name, emoji, target, monthly, saved, acc, cat, sub }`，全部塞在 `__happy__` 行的 `note` JSON 里，云端零 DDL
+- **余额** = `monthly × 已过月数 − 关联类目在 [起始月, 本月] 的实际支出`（`happyStats()`）
+- 某月没花 → 整笔预算自然滚存；花了 → 只把剩下的滚存；大额账单（如 3000 买衣服）直接扣减累计余额
+- **关联类目** key：`"大类::"`（整个大类）/ `"大类::小类"`；匹配见 `_happyMatch()`。旅游这种跨多个类目的消费可勾多个小类
+- **不写余额**：避免多设备/补记历史账单时对不上，记录一改余额自动变
+- **目标金额可选**：只用于「已攒够 / 还差 X」提示，不参与扣减
+- **老数据迁移**：`happyItems()` 把旧结构（`cat`/`sub`/`acc`/`saved`）归一成 `keys` + `startMonth`，`saved` 丢弃后按记录重算
+- 状态：余额 < 0 红色「已花超」；0 ≤ 余额 < 月预算 橙色「只够再花不到 1 个月」；否则「还能花 N 个月」
 
 ## 计算口径
 

@@ -1034,17 +1034,31 @@ const App = {
     else await Store.insert('budgets', { ledger_id: lid, category: BUDGET_FOLLOW, sub: '', amount: 0, month: '', note });
   },
 
-  /* ---------- 快乐基金（兴趣 / 快乐消费：每月自动存入，存够就花掉） ---------- */
+  /* ---------- 快乐基金（滚存预算：没花完的月度预算自动攒起来） ----------
+   * 每项 = 每月预算 + 关联类目集合 + 起始月
+   *   关联类目 key："大类::"（整个大类）或 "大类::小类"
+   *   余额 = 每月预算 × 已过月数 − 关联类目在区间内的实际支出（含本月）
+   * 余额不落库，全部从 records 实时推导：旅游这种跨多个类目/多笔账单的消费也能正确扣减 */
   happyRow(ledgerId) {
     return this.state.budgets.find(b => b.ledger_id === ledgerId && b.category === BUDGET_HAPPY && !b.sub) || null;
   },
   happyItems(ledgerId) {
     const row = this.happyRow(ledgerId);
     if (!row) return [];
+    let arr = [];
     try {
       const d = JSON.parse(row.note || '{}');
-      return Array.isArray(d.items) ? d.items.filter(x => x && x.name) : [];
+      arr = Array.isArray(d.items) ? d.items.filter(x => x && x.name) : [];
     } catch (e) { return []; }
+    const cur = thisMonth();
+    // 老版本（target/saved/单个 cat+sub）平滑过渡到「类目集合 + 起始月」
+    return arr.map(it => ({
+      ...it,
+      monthly: Number(it.monthly) || 0,
+      target: Number(it.target) || 0,
+      startMonth: /^\d{4}-\d{2}$/.test(it.startMonth || '') ? it.startMonth : (it.acc || cur),
+      keys: Array.isArray(it.keys) ? it.keys.filter(k => typeof k === 'string' && k.indexOf('::') > 0) : (it.cat ? [it.cat + '::' + (it.sub || '')] : [])
+    }));
   },
   async saveHappyItems(ledgerId, items) {
     const row = this.happyRow(ledgerId);
@@ -1057,40 +1071,37 @@ const App = {
       if (created) this.state.budgets.push(created);
     }
   },
-  /* 每月首次进入预算页，按月份差自动补存（幂等：acc 记录已累计到的月份）；
-   * acc 为空表示新建项，首次立即存入一个月 */
-  async happyAutoAccrue(ledgerId) {
-    if (!ledgerId || this._happyAccruing) return;
-    const items = this.happyItems(ledgerId);
-    if (!items.length) return;
+  _happyMatch(keys, rec) {
+    const cat = rec.category || '';
+    const sub = rec.sub || '';
+    return keys.indexOf(cat + '::') >= 0 || keys.indexOf(cat + '::' + sub) >= 0;
+  },
+  /* 某项的滚存账：累计预算、累计已花、本月已花、余额 */
+  happyStats(ledgerId, it) {
     const cur = thisMonth();
-    let changed = false;
-    const next = items.map(it => {
-      const monthly = Number(it.monthly) || 0;
-      if (monthly <= 0) return it;
-      const acc = it.acc || '';
-      if (acc === cur) return it;
-      let n = 1;
-      if (acc) {
-        const [ay, am] = acc.split('-').map(Number);
-        const [cy, cm] = cur.split('-').map(Number);
-        n = (cy - ay) * 12 + (cm - am);
-        if (!(n > 0)) return it;
-      }
-      changed = true;
-      const add = Math.round(monthly * n * 100) / 100;
-      return { ...it, saved: Math.round(((Number(it.saved) || 0) + add) * 100) / 100, acc: cur, lastAmt: add };
+    const start = it.startMonth && it.startMonth <= cur ? it.startMonth : cur;
+    const [sy, sm] = start.split('-').map(Number);
+    const [cy, cm] = cur.split('-').map(Number);
+    const months = Math.max(1, (cy - sy) * 12 + (cm - sm) + 1);
+    const monthly = Number(it.monthly) || 0;
+    const total = Math.round(monthly * months * 100) / 100;
+    const keys = Array.isArray(it.keys) ? it.keys : [];
+    let spent = 0, thisMonthSpent = 0;
+    this.recsOf(ledgerId).forEach(r => {
+      const m = monthOf(r.date);
+      if (!m || m < start || m > cur) return;
+      if ((r.kind || this.kindOf(ledgerId, r.category)) === 'income') return;
+      if (!this._happyMatch(keys, r)) return;
+      const a = Number(r.amount) || 0;
+      spent += a;
+      if (m === cur) thisMonthSpent += a;
     });
-    if (!changed) return;
-    this._happyAccruing = true;
-    try {
-      await this.saveHappyItems(ledgerId, next);
-      if (this.state.route === 'budget' && this.state.currentLedgerId === ledgerId) this.renderBudget();
-    } catch (e) {
-      console.warn('快乐基金自动存入失败', e);
-    } finally {
-      this._happyAccruing = false;
-    }
+    return {
+      months, monthly, total,
+      spent: Math.round(spent * 100) / 100,
+      thisMonthSpent: Math.round(thisMonthSpent * 100) / 100,
+      balance: Math.round((total - spent) * 100) / 100
+    };
   },
 
   /* ---------- 记账表单（记账本 / 出租屋共用） ---------- */
@@ -5899,8 +5910,6 @@ const App = {
     const cats = this.catsOf(lid).filter(c => c.kind !== 'income');
     if (!(this._budgetOpen instanceof Set)) this._budgetOpen = new Set(cats[0] ? [cats[0].name] : []);
 
-    // 跨月自动补存（幂等），写入完成后会再绘一次
-    this.happyAutoAccrue(lid);
 
     // 关注的小类：过滤掉已删除/非法项
     const followed = new Set();
@@ -5926,10 +5935,11 @@ const App = {
     const lvl = p => (p > 1 ? 'over' : p >= 0.8 ? 'warn' : '');
 
     const happyItems = this.happyItems(lid);
-    const happySaved = happyItems.reduce((s, it) => s + (Number(it.saved) || 0), 0);
-    const happyTarget = happyItems.reduce((s, it) => s + (Number(it.target) || 0), 0);
-    const happyMonthly = happyItems.reduce((s, it) => s + (Number(it.monthly) || 0), 0);
-    const happyReady = happyItems.filter(it => (Number(it.target) || 0) > 0 && (Number(it.saved) || 0) >= (Number(it.target) || 0)).length;
+    const happyRows = happyItems.map(it => ({ it, st: this.happyStats(lid, it) }));
+    const happyBalance = happyRows.reduce((s, x) => s + x.st.balance, 0);
+    const happyMonthly = happyRows.reduce((s, x) => s + x.st.monthly, 0);
+    const happyMonthSpent = happyRows.reduce((s, x) => s + x.st.thisMonthSpent, 0);
+    const happyLow = happyRows.filter(x => x.st.balance < x.st.monthly).length;
 
     el.innerHTML = this.pageHeadHTML('budget') + `
       <div class="card budget-summary">
@@ -5950,21 +5960,21 @@ const App = {
 
       <div class="card happy-card">
         <div class="card-head">
-          <div><div class="card-title">快乐基金 · 兴趣消费</div><div class="card-sub">每月自动存一点，存够目标就果断花掉 · 共 ${happyItems.length} 项${happyReady ? ' · ' + happyReady + ' 项可以花' : ''}</div></div>
+          <div><div class="card-title">快乐基金 · 兴趣消费</div><div class="card-sub">没花完的月度预算自动滚存，花了就只存剩下的 · 共 ${happyItems.length} 项${happyLow ? ' · ' + happyLow + ' 项余额不足一个月' : ''}</div></div>
           <button type="button" class="btn btn-sm btn-primary" data-happy-add>+ 添加快乐项</button>
         </div>
         ${happyItems.length
           ? `<div class="happy-sum">
-              <div class="hs"><span>基金已存</span><b>${fmtMoney(happySaved)}</b></div>
-              <div class="hs"><span>目标合计</span><b>${fmtMoney(happyTarget)}</b></div>
-              <div class="hs"><span>每月自动存</span><b>${fmtMoney(happyMonthly)}</b></div>
-              <div class="hs"><span>可以花</span><b class="${happyReady ? 'ok' : ''}">${happyReady} 项</b></div>
+              <div class="hs"><span>累计可花</span><b class="${happyBalance < 0 ? 'over' : ''}">${happyBalance < 0 ? '-' : ''}${fmtMoney(Math.abs(happyBalance))}</b></div>
+              <div class="hs"><span>每月预算</span><b>${fmtMoney(happyMonthly)}</b></div>
+              <div class="hs"><span>本月已花</span><b>${fmtMoney(happyMonthSpent)}</b></div>
+              <div class="hs"><span>余额不足一月</span><b class="${happyLow ? 'warn' : ''}">${happyLow} 项</b></div>
             </div>
-            <div class="happy-grid">${happyItems.map(it => this._happyTileHTML(it)).join('')}</div>
-            <div class="happy-tip">每月首次打开本页，会自动把当月月存计入对应快乐项；临时多存或修正余额用「存一笔 / ✎ 设置」。花掉时会从基金扣减，并按配置的类目记一笔支出。</div>`
+            <div class="happy-grid">${happyRows.map(x => this._happyTileHTML(lid, x.it, x.st)).join('')}</div>
+            <div class="happy-tip">余额 = 每月预算 × 已过月数 − 关联类目的实际账单支出，全部自动推导，不需要手动存钱：某个月没花就整笔滚存，花了就只把剩下的滚存下来。</div>`
           : `<div class="happy-empty">
               <div class="he-emoji">🎁</div>
-              <p>把旅游、买衣服这类「快乐消费」建成独立的小金库：每月自动存一笔，存够目标就放心花掉，不用和日常预算互相内耗。</p>
+              <p>给旅游、买衣服这类「快乐消费」设一个月度预算，没花完的部分自动攒到下个月；账单里关联类目的支出会自动扣减，不会和日常预算互相内耗。</p>
               <button type="button" class="btn btn-primary" data-happy-add>添加第一个快乐项</button>
             </div>`}
       </div>
@@ -6016,48 +6026,43 @@ const App = {
     });
     el.querySelectorAll('[data-happy-add]').forEach(b => { b.onclick = () => this.openHappyEditor(); });
     el.querySelectorAll('[data-happy-edit]').forEach(b => { b.onclick = () => this.openHappyEditor(b.dataset.hid); });
-    el.querySelectorAll('[data-happy-top]').forEach(b => { b.onclick = () => this.openHappyTopup(b.dataset.hid); });
-    el.querySelectorAll('[data-happy-spend]').forEach(b => { b.onclick = () => this.openHappySpend(b.dataset.hid); });
   },
 
-  /* 单个快乐基金项 */
-  _happyTileHTML(it) {
+  /* 单个快乐基金项：滚存余额 + 本月消耗 */
+  _happyTileHTML(lid, it, st) {
     const target = Number(it.target) || 0;
-    const saved = Number(it.saved) || 0;
-    const monthly = Number(it.monthly) || 0;
-    const pct = target > 0 ? saved / target : 0;
-    const ready = target > 0 && pct >= 1;
-    const near = !ready && pct >= 0.8;
-    const tone = ready ? 'ok' : near ? 'warn' : '';
-    const left = Math.max(0, target - saved);
-    const months = left > 0 && monthly > 0 ? Math.ceil(left / monthly) : 0;
-    const accruedThisMonth = monthly > 0 && it.acc === thisMonth();
-    const autoAmt = Number(it.lastAmt) || monthly;
-    const stateText = ready
-      ? '存够了，可以花'
-      : target <= 0
-        ? '还没设目标'
-        : (months ? '还需 ' + months + ' 个月' : '还差 ' + fmtMoney(left, { plain: true }));
+    const monthly = st.monthly;
+    const balance = st.balance;
+    const pct = st.total > 0 ? st.spent / st.total : 0;
+    const tone = monthly <= 0 ? '' : balance < 0 ? 'over' : balance < monthly ? 'warn' : '';
+    const stateText = monthly <= 0
+      ? '未设月预算'
+      : balance < 0
+        ? '已花超 ' + fmtMoney(-balance, { plain: true })
+        : balance < monthly
+          ? '只够再花不到 1 个月'
+          : '还能花 ' + Math.floor(balance / monthly) + ' 个月';
+    const goalText = target > 0
+      ? (balance >= target ? '已攒够 ' + fmtMoney(target, { plain: true }) + '，可以出手' : '目标 ' + fmtMoney(target, { plain: true }) + ' · 还差 ' + fmtMoney(target - balance, { plain: true }))
+      : '';
     return `<div class="happy-tile ${tone}" data-hid="${esc(it.id)}">
       <div class="ht-head">
         <span class="ht-emoji">${esc(it.emoji || '🎁')}</span>
         <span class="ht-name">${esc(it.name)}</span>
         <button type="button" class="ht-edit" data-happy-edit data-hid="${esc(it.id)}" title="设置 / 删除">✎</button>
       </div>
-      <div class="ht-nums"><b>${fmtMoney(saved, { plain: true })}</b><span>/ ${target > 0 ? fmtMoney(target, { plain: true }) : '未设目标'}</span></div>
-      <div class="bar ht-bar"><div class="bar-fill ${tone}" style="width:${target > 0 ? Math.min(100, pct * 100) : 0}%"></div></div>
+      <div class="ht-nums"><span class="ht-label">还可花</span><b class="${tone}">${fmtMoney(balance, { plain: true })}</b></div>
+      <div class="bar ht-bar" title="累计预算已用 ${Math.round(pct * 100)}%"><div class="bar-fill ${tone}" style="width:${Math.min(100, Math.max(0, pct * 100))}%"></div></div>
       <div class="ht-meta">
-        <span>${monthly > 0 ? (accruedThisMonth ? '本月已存 ' + fmtMoney(autoAmt, { plain: true }) : '每月 ' + fmtMoney(monthly, { plain: true })) : '未设月存'}</span>
+        <span class="${st.thisMonthSpent > monthly ? 'hot' : ''}">本月已花 ${fmtMoney(st.thisMonthSpent, { plain: true })} / 月预算 ${fmtMoney(monthly, { plain: true })}</span>
         <span class="ht-state ${tone}">${stateText}</span>
       </div>
-      <div class="ht-acts">
-        <button type="button" class="btn btn-sm btn-ghost" data-happy-top data-hid="${esc(it.id)}">存一笔</button>
-        <button type="button" class="btn btn-sm ${ready ? 'btn-primary' : 'btn-ghost'}" data-happy-spend data-hid="${esc(it.id)}">花掉</button>
-      </div>
+      <div class="ht-sub">已攒 ${st.months} 个月 · 累计预算 ${fmtMoney(st.total, { plain: true })} · 已花 ${fmtMoney(st.spent, { plain: true })}</div>
+      ${goalText ? `<div class="ht-goal ${balance >= target ? 'ok' : ''}">${goalText}</div>` : ''}
     </div>`;
   },
 
-  /* 新建 / 编辑快乐项 */
+  /* 新建 / 编辑快乐项：每月预算 + 关联类目集合 + 起始月 */
   openHappyEditor(id) {
     const lid = this.state.currentLedgerId;
     if (!lid) return;
@@ -6065,24 +6070,37 @@ const App = {
     const it = id ? items.find(x => x.id === id) : null;
     const cats = this.catsOf(lid).filter(c => c.kind !== 'income');
     if (!cats.length) { this.toast('当前账本暂无支出类目', ''); return; }
-    const cat0 = (it && it.cat && cats.some(c => c.name === it.cat)) ? it.cat : cats[0].name;
-    const subsOf = n => ((this.catByName(lid, n) || {}).subs || []);
-    const sub0 = it && it.sub && subsOf(cat0).includes(it.sub) ? it.sub : '';
-    const subOpts = n => '<option value="">（不选小类）</option>' + subsOf(n).map(s => `<option value="${esc(s)}" ${s === sub0 ? 'selected' : ''}>${esc(s)}</option>`).join('');
+    const cur = thisMonth();
+    const keys = it ? it.keys : [];
+    const startMonth = it ? it.startMonth : cur;
+    const groupHTML = cats.map(c => {
+      const whole = keys.indexOf(c.name + '::') >= 0;
+      const subs = c.subs || [];
+      return `<div class="hy-cat-group" data-cat="${esc(c.name)}">
+        <label class="hy-cat"><input type="checkbox" data-gcat ${whole ? 'checked' : ''}><b>${catEmoji(c.name)} ${esc(c.name)}</b><span class="hy-all">整个大类</span></label>
+        <div class="hy-subs">${subs.map(s => {
+          const k = c.name + '::' + s;
+          const on = whole || keys.indexOf(k) >= 0;
+          return `<label class="hy-sub"><input type="checkbox" data-key="${esc(k)}" ${on ? 'checked' : ''} ${whole ? 'disabled' : ''}>${esc(s)}</label>`;
+        }).join('') || '<span class="hy-none">暂无小类</span>'}</div>
+      </div>`;
+    }).join('');
 
     const m = this.openModal(`
       <div class="modal-title">${it ? '设置快乐项' : '添加快乐项'}<button class="icon-btn" style="display:flex" data-close>✕</button></div>
-      <p class="fp-tip">每月自动存入一笔，存够目标后就能安心花掉；花掉时可选是否写进账本支出。</p>
+      <p class="fp-tip">每月预算自动滚存：这个月没花完的留到下个月，账单里关联类目的支出会自动扣减。</p>
       <div class="happy-form">
         <div class="field"><label>名称</label><input id="hy-name" type="text" maxlength="16" value="${esc(it ? it.name : '')}" placeholder="如：旅游、买衣服"></div>
         <div class="field"><label>图标</label><input id="hy-emoji" type="text" maxlength="4" value="${esc(it ? (it.emoji || '🎁') : '🎁')}">
           <div class="hy-emojis">${HAPPY_EMOJIS.map(e => `<button type="button" class="hy-emoji" data-e="${e}">${e}</button>`).join('')}</div>
         </div>
-        <div class="field"><label>目标金额</label><input id="hy-target" type="number" min="0" step="0.01" value="${it ? (Number(it.target) || '') : ''}" placeholder="存到多少就花"></div>
-        <div class="field"><label>每月自动存</label><input id="hy-monthly" type="number" min="0" step="0.01" value="${it ? (Number(it.monthly) || '') : ''}" placeholder="每月存一点"></div>
-        ${it ? `<div class="field"><label>已存金额（可手动修正）</label><input id="hy-saved" type="number" min="0" step="0.01" value="${Number(it.saved) || ''}"></div>` : ''}
-        <div class="field"><label>花掉时记到 · 大类</label><select id="hy-cat">${cats.map(c => `<option value="${esc(c.name)}" ${c.name === cat0 ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-        <div class="field"><label>花掉时记到 · 小类</label><select id="hy-sub">${subOpts(cat0)}</select></div>
+        <div class="field"><label>每月预算</label><input id="hy-monthly" type="number" min="0" step="0.01" value="${it ? (Number(it.monthly) || '') : ''}" placeholder="如 800"></div>
+        <div class="field"><label>起始月（从哪个月开始攒）</label><input id="hy-start" type="month" value="${esc(startMonth)}" max="${cur}"></div>
+        <div class="field"><label>目标金额（可选）</label><input id="hy-target" type="number" min="0" step="0.01" value="${it ? (Number(it.target) || '') : ''}" placeholder="攒够多少就想出手"></div>
+        <div class="field"><label>关联类目（这些类目的账单支出会自动扣减）</label>
+          <div class="hy-cats">${groupHTML}</div>
+          <div class="hy-cat-tip">勾大类 = 该大类下所有小类；旅游这种跨多个类目的消费，可以同时勾多个小类。同类目只放一个快乐项，避免重复扣减。</div>
+        </div>
       </div>
       <div class="modal-acts">
         ${it ? '<button class="btn btn-ghost" id="hy-del" style="margin-right:auto;color:var(--danger)">删除</button>' : ''}
@@ -6093,33 +6111,48 @@ const App = {
 
     const emojiInp = m.querySelector('#hy-emoji');
     m.querySelectorAll('.hy-emoji').forEach(b => { b.onclick = () => { emojiInp.value = b.dataset.e; }; });
-    const catSel = m.querySelector('#hy-cat');
-    const subSel = m.querySelector('#hy-sub');
-    catSel.onchange = () => { subSel.innerHTML = subOpts(catSel.value); };
+
+    m.querySelectorAll('.hy-cat-group').forEach(g => {
+      const gb = g.querySelector('[data-gcat]');
+      const boxes = [...g.querySelectorAll('.hy-sub input')];
+      const on = boxes.filter(b => b.checked).length;
+      if (!gb.checked && on > 0 && on < boxes.length) gb.indeterminate = true;
+      gb.onchange = () => {
+        boxes.forEach(b => { b.checked = gb.checked; b.disabled = gb.checked; });
+        gb.indeterminate = false;
+      };
+    });
 
     m.querySelector('#hy-save').onclick = async () => {
       const name = m.querySelector('#hy-name').value.trim();
       if (!name) { this.toast('请填写名称', 'err'); m.querySelector('#hy-name').focus(); return; }
       const num = sel => Math.max(0, Math.round((parseFloat(m.querySelector(sel).value) || 0) * 100) / 100);
-      const target = num('#hy-target');
       const monthly = num('#hy-monthly');
-      const emoji = emojiInp.value.trim() || '🎁';
-      const cat = catSel.value;
-      const sub = subSel.value;
+      if (monthly <= 0) { this.toast('请填写每月预算', 'err'); m.querySelector('#hy-monthly').focus(); return; }
+      let start = m.querySelector('#hy-start').value;
+      if (!/^\d{4}-\d{2}$/.test(start) || start > cur) start = cur;
+      const picked = [];
+      m.querySelectorAll('.hy-cat-group').forEach(g => {
+        const cat = g.dataset.cat;
+        if (g.querySelector('[data-gcat]').checked) picked.push(cat + '::');
+        else g.querySelectorAll('.hy-sub input').forEach(b => { if (b.checked) picked.push(b.dataset.key); });
+      });
+      if (!picked.length) { this.toast('请至少勾选一个关联类目', 'err'); return; }
       const next = items.slice();
-      if (it) {
-        const saved = num('#hy-saved');
-        const i = next.findIndex(x => x.id === it.id);
-        next[i] = { ...it, name, emoji, target, monthly, saved, cat, sub };
-      } else {
-        // acc 留空 → 下次渲染时立即存入当月，给一个「本月已存」的正反馈
-        next.push({ id: uid(), name, emoji, target, monthly, saved: 0, acc: '', cat, sub });
-      }
+      const item = {
+        id: it ? it.id : uid(),
+        name, emoji: emojiInp.value.trim() || '🎁',
+        monthly, startMonth: start,
+        target: num('#hy-target'),
+        keys: picked
+      };
+      if (it) next[next.findIndex(x => x.id === it.id)] = item;
+      else next.push(item);
       try {
         await this.saveHappyItems(lid, next);
         this.closeModal();
         await this.loadData();
-        this.toast(it ? '快乐项已更新' : '快乐项已添加，本月会自动存入', 'ok');
+        this.toast(it ? '快乐项已更新' : '已添加，预算从 ' + start + ' 开始滚存', 'ok');
       } catch (e) { this.toast(e.message || '保存失败', 'err'); }
     };
 
@@ -6131,101 +6164,6 @@ const App = {
         await this.loadData();
         this.toast('已删除「' + it.name + '」', 'ok');
       } catch (e) { this.toast(e.message || '删除失败', 'err'); }
-    };
-  },
-
-  /* 手动补存 */
-  openHappyTopup(id) {
-    const lid = this.state.currentLedgerId;
-    const it = this.happyItems(lid).find(x => x.id === id);
-    if (!it) return;
-    const monthly = Number(it.monthly) || 0;
-    const m = this.openModal(`
-      <div class="modal-title">存一笔 · ${esc(it.name)}<button class="icon-btn" style="display:flex" data-close>✕</button></div>
-      <p class="fp-tip">手动补存不会影响每月自动存入，当前余额 ${fmtMoney(Number(it.saved) || 0)}。</p>
-      <div class="happy-form">
-        <div class="field"><label>存入金额</label><input id="hy-top-amt" type="number" min="0" step="0.01" value="${monthly || ''}" placeholder="0.00"></div>
-      </div>
-      <div class="modal-acts">
-        <button class="btn btn-ghost" data-close>取消</button>
-        <button class="btn btn-primary" id="hy-top-save">存入</button>
-      </div>
-    `, false, 'happy-modal');
-    const inp = m.querySelector('#hy-top-amt');
-    setTimeout(() => { try { inp.focus(); } catch (e) { /* ignore */ } }, 60);
-    m.querySelector('#hy-top-save').onclick = async () => {
-      const amt = Math.max(0, Math.round((parseFloat(inp.value) || 0) * 100) / 100);
-      if (!amt) { this.toast('请输入存入金额', 'err'); return; }
-      const items = this.happyItems(lid).map(x => x.id === it.id
-        ? { ...x, saved: Math.round(((Number(x.saved) || 0) + amt) * 100) / 100 }
-        : x);
-      try {
-        await this.saveHappyItems(lid, items);
-        this.closeModal();
-        await this.loadData();
-        this.toast('已存入 ' + fmtMoney(amt) + ' · ' + it.name, 'ok');
-      } catch (e) { this.toast(e.message || '存入失败', 'err'); }
-    };
-  },
-
-  /* 花掉：扣基金余额 + 自动记一笔支出 */
-  openHappySpend(id) {
-    const lid = this.state.currentLedgerId;
-    const it = this.happyItems(lid).find(x => x.id === id);
-    if (!it) return;
-    const saved = Number(it.saved) || 0;
-    if (saved <= 0) { this.toast('「' + it.name + '」还没存钱，先存一笔吧', ''); return; }
-    const target = Number(it.target) || 0;
-    const cats = this.catsOf(lid).filter(c => c.kind !== 'income');
-    const cat0 = (it.cat && cats.some(c => c.name === it.cat)) ? it.cat : (cats[0] ? cats[0].name : '');
-    const subsOf = n => ((this.catByName(lid, n) || {}).subs || []);
-    const sub0 = it.sub && subsOf(cat0).includes(it.sub) ? it.sub : '';
-    const subOpts = n => '<option value="">（不选小类）</option>' + subsOf(n).map(s => `<option value="${esc(s)}" ${s === sub0 ? 'selected' : ''}>${esc(s)}</option>`).join('');
-    const def = Math.min(saved, target > 0 ? target : saved);
-
-    const m = this.openModal(`
-      <div class="modal-title">花掉 · ${esc(it.name)}<button class="icon-btn" style="display:flex" data-close>✕</button></div>
-      <p class="fp-tip">从快乐基金扣减，并按下面的类目在账本里记一笔支出。</p>
-      <div class="happy-form">
-        <div class="field"><label>花掉金额（余额 ${fmtMoney(saved)}）</label><input id="hy-sp-amt" type="number" min="0" step="0.01" value="${def || ''}"></div>
-        <div class="field"><label>日期</label><input id="hy-sp-date" type="text" class="cal-input" readonly value="${todayStr()}" data-date="${todayStr()}"></div>
-        <div class="field"><label>记到大类</label><select id="hy-sp-cat">${cats.map(c => `<option value="${esc(c.name)}" ${c.name === cat0 ? 'selected' : ''}>${esc(c.name)}</option>`).join('')}</select></div>
-        <div class="field"><label>记到小类</label><select id="hy-sp-sub">${subOpts(cat0)}</select></div>
-        <div class="field"><label>备注</label><input id="hy-sp-note" type="text" value="快乐基金 · ${esc(it.name)}"></div>
-      </div>
-      <div class="modal-acts">
-        <button class="btn btn-ghost" data-close>取消</button>
-        <button class="btn btn-primary" id="hy-sp-save">花掉并记账</button>
-      </div>
-    `, false, 'happy-modal');
-
-    const catSel = m.querySelector('#hy-sp-cat');
-    const subSel = m.querySelector('#hy-sp-sub');
-    catSel.onchange = () => { subSel.innerHTML = subOpts(catSel.value); };
-    const dateInp = m.querySelector('#hy-sp-date');
-    dateInp.onclick = () => this.openCalendar(dateInp);
-
-    m.querySelector('#hy-sp-save').onclick = async () => {
-      const amt = Math.round((parseFloat(m.querySelector('#hy-sp-amt').value) || 0) * 100) / 100;
-      if (!amt || amt <= 0) { this.toast('请输入花掉的金额', 'err'); return; }
-      if (amt > saved) { this.toast('花掉金额不能超过基金余额 ' + fmtMoney(saved), 'err'); return; }
-      const cat = catSel.value;
-      const sub = subSel.value;
-      const date = dateInp.dataset.date || todayStr();
-      const note = m.querySelector('#hy-sp-note').value.trim() || ('快乐基金 · ' + it.name);
-      const items = this.happyItems(lid).map(x => x.id === it.id
-        ? { ...x, saved: Math.round(((Number(x.saved) || 0) - amt) * 100) / 100 }
-        : x);
-      try {
-        await this.saveHappyItems(lid, items);
-        this.closeModal();
-        this.optimisticAdd({
-          ledger_id: lid, category: cat, sub, amount: amt,
-          note, remark: '', favorite: false, tags: [], rating: 0,
-          date, image: null, kind: this.kindOf(lid, cat)
-        });
-        this.toast('已花掉 ' + fmtMoney(amt) + ' · 基金剩余 ' + fmtMoney(Math.max(0, saved - amt)), 'ok');
-      } catch (e) { this.toast(e.message || '记账失败', 'err'); }
     };
   },
 
