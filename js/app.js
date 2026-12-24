@@ -6131,12 +6131,12 @@ const App = {
           <div class="field"><label>每月预算</label><div class="hy-money"><span>¥</span><input id="hy-monthly" type="number" min="0" step="0.01" value="${it ? (Number(it.monthly) || '') : ''}" placeholder="0.00"></div></div>
           <div class="field"><label>起始月</label><input id="hy-start" type="text" class="cal-input" readonly value="${esc(startMonth)}" data-month="${esc(startMonth)}" data-cal-mode="month" placeholder="选择月份"></div>
         </div>
+        <div class="hy-preview" id="hy-preview"></div>
         <div class="field"><label>目标金额（可选）</label><div class="hy-money"><span>¥</span><input id="hy-target" type="number" min="0" step="0.01" value="${it ? (Number(it.target) || '') : ''}" placeholder="攒够多少就想出手"></div></div>
         <div class="field"><label>关联类目（这些类目的账单支出会自动扣减）</label>
           <div class="fp-wrap hy-cats">${groupHTML}</div>
           <div class="hy-cat-tip">勾大类 = 该大类下所有小类；旅游这种跨多个类目的消费，可以同时勾多个小类。同类目只放一个快乐项，避免重复扣减。</div>
         </div>
-        <div class="hy-preview" id="hy-preview"></div>
       </div>
       <div class="modal-acts">
         ${it ? '<button class="btn btn-ghost" id="hy-del" style="margin-right:auto;color:var(--danger)">删除</button>' : ''}

@@ -2980,7 +2980,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
 .happy-kpis{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));margin:4px 0 16px;border-top:1px solid var(--line-soft);border-bottom:1px solid var(--line-soft)}
 .happy-kpis .hk{padding:10px 14px 11px;display:flex;flex-direction:column;gap:2px;min-width:0;border-left:1px solid var(--line-soft)}
 .happy-kpis .hk:first-child{border-left:0;padding-left:2px}
-.happy-kpis .hk span{font-family:"DM Mono",ui-monospace,monospace;font-size:9px;letter-spacing:.12em;text-transform:uppercase;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.happy-kpis .hk span{font-family:"DM Mono",ui-monospace,monospace;font-size:9.5px;letter-spacing:.12em;text-transform:uppercase;color:#7C7568;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .happy-kpis .hk b{font-family:"Fraunces","Songti SC",serif;font-size:23px;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .happy-kpis .hk b.warn{color:var(--warn)}
 .happy-kpis .hk b.over{color:var(--danger)}
@@ -3001,13 +3001,13 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
 .ht-emoji{width:34px;height:34px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;font-size:17px;line-height:1;border-radius:11px;background:#F5EFE3;border:1px solid #EADFCC}
 .ht-titles{flex:1;min-width:0;display:flex;flex-direction:column;gap:1px}
 .ht-name{font-size:14px;font-weight:800;line-height:1.35;letter-spacing:-.01em;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
-.ht-subline{font-family:"DM Mono",ui-monospace,monospace;font-size:10px;color:var(--muted);white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht-subline{font-family:"DM Mono",ui-monospace,monospace;font-size:10.5px;color:#7C7568;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ht-edit{width:28px;height:28px;flex:0 0 auto;display:flex;align-items:center;justify-content:center;border-radius:8px;color:#B9B0A1;transition:background .15s,color .15s}
 .ht-edit svg{width:15px;height:15px}
 .ht-edit:hover{background:var(--primary-soft);color:var(--primary)}
 .ht-balance{display:flex;align-items:flex-end;justify-content:space-between;gap:8px;min-width:0}
 .ht-nums{display:flex;flex-direction:column;gap:0;min-width:0}
-.ht-label{font-family:"DM Mono",ui-monospace,monospace;font-size:9px;letter-spacing:.12em;color:var(--muted)}
+.ht-label{font-family:"DM Mono",ui-monospace,monospace;font-size:9.5px;letter-spacing:.12em;color:#7C7568}
 .ht-nums b{font-family:"Fraunces","Songti SC",serif;font-size:27px;line-height:1.15;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .ht-nums b.warn{color:var(--warn)}
 .ht-nums b.over{color:var(--danger)}
@@ -3043,8 +3043,8 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
 .hy-money{position:relative}
 .hy-money span{position:absolute;left:12px;top:50%;transform:translateY(-50%);font-family:"Fraunces",serif;font-size:15px;color:var(--muted);pointer-events:none}
 .hy-money input{padding-left:28px;font-variant-numeric:tabular-nums;font-weight:700}
-.hy-emojis{display:flex;flex-wrap:wrap;gap:5px;margin-top:6px}
-.hy-emoji{border:1px solid #E4DCCD;background:#fff;border-radius:9px;width:31px;height:31px;font-size:15px;line-height:1;cursor:pointer;transition:border-color .15s,background .15s,transform .15s}
+.hy-emojis{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.hy-emoji{border:1px solid #E4DCCD;background:#fff;border-radius:8px;width:29px;height:29px;font-size:15px;line-height:1;cursor:pointer;transition:border-color .15s,background .15s,transform .15s}
 .hy-emoji:hover{border-color:var(--primary);background:var(--primary-soft);transform:translateY(-1px)}
 .hy-emoji.on{border-color:var(--primary);background:var(--primary-soft);box-shadow:0 0 0 2px rgba(165,130,76,.14)}
 .hy-cats{max-height:236px;overflow:auto;padding-right:4px;margin-bottom:0}
