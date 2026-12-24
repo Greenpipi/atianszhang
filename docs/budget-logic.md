@@ -20,11 +20,25 @@
 
 // 关注的类目（JSON 数组，元素形如 "大类::小类"）
 { category: '__follow__', sub: '', note: '["餐饮::早餐","交通::油费"]' }
+
+// 快乐基金（每个快乐项独立月存）
+{ category: '__happy__', sub: '', note: '{"items":[{"id","name","emoji","target","monthly","saved","acc","cat","sub"}]}' }
 ```
 
-常量在 `app.js` 顶部：`BUDGET_ANNUAL` / `BUDGET_FOLLOW` / `isBudgetMeta(b)`
+常量在 `app.js` 顶部：`BUDGET_ANNUAL` / `BUDGET_FOLLOW` / `BUDGET_HAPPY` / `isBudgetMeta(b)`
 
 **铁律**：所有遍历 `budgets` 的地方（`budgetAlerts()` 等）都必须用 `!isBudgetMeta(b)` 过滤，否则标记行会被当成预算参与计算。
+
+## 快乐基金（2026-12 新增）
+
+页面第二张卡。每个快乐项（旅游、买衣服…）独立设置目标金额与每月自动存入额，存够目标即高亮「可以花」。
+
+- **每月自动累计**：`happyAutoAccrue()` 在 `renderBudget()` 开头调用；`acc` 记录已累计到的月份，按月份差补存，幂等（`acc === thisMonth()` 时不再加）
+- **新建项** `acc=''` → 首次渲染立即存入一个月，给正反馈
+- **手动补存**：`openHappyTopup()` 直接加 `saved`，改动 `acc`
+- **花掉**：`openHappySpend()` 扣 `saved` 同时 `optimisticAdd()` 一笔支出，默认带出该项配置的 `cat/sub`
+- **编辑已存**：编辑弹窗里可直接修正 `saved`，不影响后续自动累计
+- 项结构：`{ id, name, emoji, target, monthly, saved, acc, cat, sub }`，全部塞在 `__happy__` 行的 `note` JSON 里，云端零 DDL
 
 ## 计算口径
 

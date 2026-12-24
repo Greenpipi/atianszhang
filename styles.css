@@ -2965,6 +2965,46 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
 .bst-meta .over{color:var(--danger);font-weight:600}
 .interest-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(195px,1fr));gap:10px}
 .interest-empty{font-size:12.5px;color:var(--muted);line-height:1.7;padding:6px 2px}
+.bar-fill.ok{background:var(--accent-deep)}
+
+/* ---- 快乐基金：每月自动存入的「快乐消费」小金库 ---- */
+.happy-card .card-head{align-items:flex-start}
+.happy-sum{display:grid;grid-template-columns:repeat(4,minmax(0,1fr));gap:10px;margin-bottom:12px}
+.happy-sum .hs{background:var(--line-soft);border-radius:10px;padding:9px 12px;display:flex;flex-direction:column;gap:2px;min-width:0}
+.happy-sum .hs span{font-size:11.5px;color:var(--muted);font-weight:600;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.happy-sum .hs b{font-size:17px;font-weight:800;font-variant-numeric:tabular-nums;letter-spacing:-.2px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.happy-sum .hs b.ok{color:var(--accent-deep)}
+.happy-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(215px,1fr));gap:10px}
+.happy-tile{border:1px solid var(--line);border-radius:12px;background:#FCFAF6;padding:12px;display:flex;flex-direction:column;gap:8px;min-width:0;transition:border-color .15s,background .15s}
+.happy-tile.warn{border-color:#E7D3B4;background:#FDFAF2}
+.happy-tile.ok{border-color:#CFDCC8;background:#F7FAF3}
+.ht-head{display:flex;align-items:center;gap:6px}
+.ht-emoji{font-size:16px;line-height:1}
+.ht-name{flex:1;font-size:13px;font-weight:800;overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
+.ht-edit{border:0;background:transparent;color:#C9C1B4;cursor:pointer;font-size:13px;line-height:1;padding:3px 5px;border-radius:6px}
+.ht-edit:hover{background:var(--primary-soft);color:var(--primary)}
+.ht-nums{display:flex;align-items:baseline;gap:4px;font-variant-numeric:tabular-nums;min-width:0}
+.ht-nums b{font-size:20px;font-weight:800;letter-spacing:-.3px;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
+.ht-nums span{font-size:11.5px;color:var(--muted);white-space:nowrap;flex:0 0 auto}
+.ht-bar{height:8px}
+.ht-meta{display:flex;justify-content:space-between;gap:8px;font-size:10.5px;color:var(--muted);font-variant-numeric:tabular-nums}
+.ht-state{white-space:nowrap}
+.ht-state.ok{color:var(--accent-deep);font-weight:800}
+.ht-state.warn{color:var(--warn);font-weight:700}
+.ht-acts{display:flex;gap:8px}
+.ht-acts .btn{flex:1;justify-content:center;height:32px;padding:0 10px;font-size:12px}
+.happy-empty{background:#FBF8F2;border:1px dashed var(--line);border-radius:12px;padding:22px 18px;text-align:center}
+.happy-empty .he-emoji{font-size:26px;line-height:1;margin-bottom:8px}
+.happy-empty p{font-size:12.5px;line-height:1.8;color:var(--muted);max-width:520px;margin:0 auto 12px}
+.happy-tip{margin-top:12px;font-size:11.5px;line-height:1.7;color:var(--muted)}
+.happy-form{display:grid;gap:12px}
+.hy-emojis{display:flex;flex-wrap:wrap;gap:4px;margin-top:6px}
+.hy-emoji{border:1px solid var(--line);background:#fff;border-radius:8px;width:30px;height:30px;font-size:15px;line-height:1;cursor:pointer}
+.hy-emoji:hover{border-color:var(--primary);background:var(--primary-soft)}
+@media (max-width:700px){
+  .happy-sum{grid-template-columns:repeat(2,minmax(0,1fr))}
+  .happy-grid{grid-template-columns:1fr}
+}
 @media (max-width:700px){
   .budget-summary .budget-metrics{grid-template-columns:repeat(2,minmax(0,1fr))}
   .budget-subs,.interest-grid{grid-template-columns:1fr}
