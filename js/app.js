@@ -5939,7 +5939,7 @@ const App = {
     const happyBalance = happyRows.reduce((s, x) => s + x.st.balance, 0);
     const happyMonthly = happyRows.reduce((s, x) => s + x.st.monthly, 0);
     const happyMonthSpent = happyRows.reduce((s, x) => s + x.st.thisMonthSpent, 0);
-    const happyLow = happyRows.filter(x => x.st.balance < x.st.monthly).length;
+    const happyLow = happyRows.filter(x => x.st.monthly > 0 && x.st.balance <= x.st.monthly).length;
 
     el.innerHTML = this.pageHeadHTML('budget') + `
       <div class="card budget-summary">
@@ -5963,7 +5963,7 @@ const App = {
           <div>
             <div class="happy-eyebrow">HAPPY FUND</div>
             <div class="happy-title">快乐基金</div>
-            <div class="card-sub">没花完的月度预算自动滚存 · 共 ${happyItems.length} 项${happyLow ? ' · ' + happyLow + ' 项余额不足一个月' : ''}</div>
+            <div class="card-sub">没花完的月度预算自动滚存 · 共 ${happyItems.length} 项${happyLow ? ' · ' + happyLow + ' 项需留意' : ''}</div>
           </div>
           <button type="button" class="btn btn-sm btn-primary happy-add" data-happy-add>添加快乐项</button>
         </div>
@@ -5972,7 +5972,7 @@ const App = {
               <div class="hk"><span>累计可花</span><b class="${happyBalance < 0 ? 'over' : ''}">${happyBalance < 0 ? '-' : ''}${fmtMoney(Math.abs(happyBalance))}</b></div>
               <div class="hk"><span>每月预算</span><b>${fmtMoney(happyMonthly)}</b></div>
               <div class="hk"><span>本月已花</span><b>${fmtMoney(happyMonthSpent)}</b></div>
-              <div class="hk"><span>不足一月</span><b class="${happyLow ? 'warn' : ''}">${happyLow} 项</b></div>
+              <div class="hk"><span>需留意</span><b class="${happyLow ? 'warn' : ''}">${happyLow} 项</b></div>
             </div>
             <div class="happy-grid">${happyRows.map((x, i) => this._happyTileHTML(lid, x.it, x.st, i)).join('')}</div>
             <div class="happy-tip">余额 = 每月预算 × 已过月数 − 关联类目的实际账单支出，全部自动推导，不需要手动存钱：某个月没花就整笔滚存，花了就只把剩下的滚存下来。</div>`
@@ -6038,7 +6038,7 @@ const App = {
     const target = Number(it.target) || 0;
     const monthly = st.monthly;
     const balance = st.balance;
-    const tone = monthly <= 0 ? '' : balance < 0 ? 'over' : balance < monthly ? 'warn' : '';
+    const tone = monthly <= 0 ? '' : balance < 0 ? 'over' : balance <= monthly ? 'warn' : '';
     const balText = balance < 0 ? '-' + fmtMoney(-balance) : fmtMoney(balance);
     const pill = monthly <= 0
       ? '未设预算'
@@ -6046,7 +6046,9 @@ const App = {
         ? '已超支'
         : balance < monthly
           ? '不足一月'
-          : '还能花 ' + Math.floor(balance / monthly) + ' 个月';
+          : balance === monthly
+            ? '只够一月'
+            : '还能花 ' + Math.floor(balance / monthly) + ' 个月';
     // 月度刻度：每个小格 = 一段时间预算，已花部分按比例填色，直观看到「花了几个月的量」
     const segCount = Math.max(1, Math.min(st.months, 12));
     const usedPerSeg = monthly > 0 ? (st.spent / monthly) / (st.months / segCount) : 0;

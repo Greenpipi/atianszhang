@@ -2984,7 +2984,7 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
 .happy-kpis .hk b{font-family:"Fraunces","Songti SC",serif;font-size:23px;font-weight:500;letter-spacing:-.02em;font-variant-numeric:tabular-nums;white-space:nowrap;overflow:hidden;text-overflow:ellipsis}
 .happy-kpis .hk b.warn{color:var(--warn)}
 .happy-kpis .hk b.over{color:var(--danger)}
-.happy-grid{display:grid;grid-template-columns:repeat(auto-fill,minmax(255px,1fr));gap:12px}
+.happy-grid{display:grid;grid-template-columns:repeat(auto-fit,minmax(280px,1fr));gap:12px}
 .happy-tile{
   --tile-accent:var(--green);
   position:relative;border:1px solid #E7E0D4;border-radius:14px;background:#FFFDF9;
