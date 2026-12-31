@@ -144,6 +144,18 @@ begin
   -- 账户盘点：每期备注 / 盘点日期（meta = {"2026-H2":{"note":"","checked_at":"2026-12-04"}}）
   execute $ddl$ alter table account_snapshots add column if not exists meta jsonb not null default '{}'::jsonb $ddl$;
 
+  -- 统计复盘白板（每个期间一条：HTML 正文 + 满意/不满意支出快照）
+  execute $ddl$ create table if not exists stats_reviews (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    period_type text not null default 'month',
+    period text not null default '',
+    content text not null default '',
+    highlights jsonb not null default '{}'::jsonb,
+    updated_at timestamptz not null default now()
+  ) $ddl$;
+  execute $ddl$ create unique index if not exists stats_reviews_user_period_uidx on stats_reviews(user_id, period_type, period) $ddl$;
+
   -- 账单标签列（多选标签，文本数组）
   execute $ddl$ alter table records add column if not exists tags text[] not null default '{}'::text[] $ddl$;
 
@@ -189,6 +201,7 @@ begin
   execute $ddl$ alter table bills      enable row level security $ddl$;
   execute $ddl$ alter table travel_state enable row level security $ddl$;
   execute $ddl$ alter table account_snapshots enable row level security $ddl$;
+  execute $ddl$ alter table stats_reviews enable row level security $ddl$;
 
   execute $ddl$ drop policy if exists "own ledgers" on ledgers $ddl$;
   execute $ddl$ create policy "own ledgers" on ledgers for all
@@ -226,6 +239,10 @@ begin
   execute $ddl$ create policy "own account_snapshots" on account_snapshots for all
     using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
 
-  return 'done：9 张表已创建（含 banners、bills、travel_state、account_snapshots），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
+  execute $ddl$ drop policy if exists "own stats_reviews" on stats_reviews $ddl$;
+  execute $ddl$ create policy "own stats_reviews" on stats_reviews for all
+    using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
+
+  return 'done：10 张表已创建（含 banners、bills、travel_state、account_snapshots、stats_reviews），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
 end
 $fn$;

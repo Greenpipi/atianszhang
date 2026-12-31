@@ -437,6 +437,83 @@ const Store = {
     this._accountsLocalWrite(this._accountsLocalRead().filter(x => x.id !== id));
   },
 
+  /* ---------- 统计复盘白板 ---------- */
+  reviewsMissing: false,
+  _reviewLocalKey() { return 'fin_reviews_' + (this.user ? this.user.email : 'anon'); },
+  _reviewsLocalRead() {
+    try { return JSON.parse(localStorage.getItem(this._reviewLocalKey()) || '[]'); }
+    catch (e) { return []; }
+  },
+  _reviewsLocalWrite(rows) {
+    try { localStorage.setItem(this._reviewLocalKey(), JSON.stringify(rows || [])); } catch (e) { /* 配额忽略 */ }
+  },
+  async listReviews() {
+    if (this.mode === 'supabase' && this.user) {
+      try {
+        const rows = await this._listPaged('stats_reviews');
+        this.reviewsMissing = false;
+        const local = this._reviewsLocalRead();
+        if (local.length) {
+          let ok = true;
+          for (const r of local) {
+            try {
+              const { id, user_id, ...rest } = r;
+              const { data: exist } = await this.sb.from('stats_reviews').select('id')
+                .eq('period_type', rest.period_type).eq('period', rest.period).maybeSingle();
+              if (exist) await this.sb.from('stats_reviews').update(rest).eq('id', exist.id);
+              else await this.sb.from('stats_reviews').insert({ ...rest, user_id: this.user.id });
+            } catch (e) { ok = false; break; }
+          }
+          if (ok) this._reviewsLocalWrite([]);
+          this._noteWrite();
+          return await this._listPaged('stats_reviews');
+        }
+        return rows;
+      } catch (e) {
+        if (this._isTableErr(e)) { this.reviewsMissing = true; return this._reviewsLocalRead(); }
+        throw new Error(this._dbErr(e));
+      }
+    }
+    this.reviewsMissing = false;
+    return this._reviewsLocalRead();
+  },
+  async saveReview(row) {
+    const clean = {
+      period_type: row.period_type || 'month',
+      period: row.period || '',
+      content: row.content || '',
+      highlights: row.highlights || {},
+      updated_at: new Date().toISOString()
+    };
+    if (this.mode === 'supabase' && this.user && !this.reviewsMissing) {
+      try {
+        const { data: exist, error: selErr } = await this.sb.from('stats_reviews').select('id')
+          .eq('period_type', clean.period_type).eq('period', clean.period).maybeSingle();
+        if (selErr) throw selErr;
+        if (exist) {
+          const { error } = await this.sb.from('stats_reviews').update(clean).eq('id', exist.id);
+          if (error) throw error;
+          this._noteWrite();
+          return { ...clean, id: exist.id };
+        }
+        const { data, error } = await this.sb.from('stats_reviews')
+          .insert({ ...clean, user_id: this.user.id }).select().single();
+        if (error) throw error;
+        this._noteWrite();
+        return data;
+      } catch (e) {
+        if (!this._isTableErr(e)) throw new Error(this._dbErr(e));
+        this.reviewsMissing = true;
+      }
+    }
+    const rows = this._reviewsLocalRead();
+    const i = rows.findIndex(x => x.period_type === clean.period_type && x.period === clean.period);
+    const next = { ...(i >= 0 ? rows[i] : {}), ...clean, id: i >= 0 ? rows[i].id : uid() };
+    if (i >= 0) rows[i] = next; else rows.push(next);
+    this._reviewsLocalWrite(rows);
+    return next;
+  },
+
   /* 批量删除（去重用）：一次删多个 id，100 个一批由调用方控制 */
   async removeMany(table, ids) {
     if (!ids || !ids.length) return 0;
@@ -784,7 +861,9 @@ const Store = {
     ]);
     let accounts = [];
     try { accounts = await this.listAccounts(); } catch (e) { accounts = []; }
-    return { exported_at: new Date().toISOString(), mode: this.mode, ledgers, categories, records, budgets, templates, account_snapshots: accounts };
+    let reviews = [];
+    try { reviews = await this.listReviews(); } catch (e) { reviews = []; }
+    return { exported_at: new Date().toISOString(), mode: this.mode, ledgers, categories, records, budgets, templates, account_snapshots: accounts, stats_reviews: reviews };
   },
 
   async importAll(data, replace = false) {
@@ -810,6 +889,12 @@ const Store = {
         delete row.id; delete row.user_id; delete row.created_at;
         await this.saveAccount(row);
       }
+    }
+    const reviews = data.stats_reviews || [];
+    for (const r of reviews) {
+      const row = { ...r };
+      delete row.id; delete row.user_id; delete row.created_at;
+      await this.saveReview(row);
     }
   }
 };

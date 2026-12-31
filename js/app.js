@@ -27,6 +27,7 @@ const App = {
     ledgers: [], categories: [], records: [], budgets: [], templates: [],
     bills: [],              // 周期性待办账单（独立于 records）
     accounts: [],           // 账户余额快照（每个账户一行，balances 存各期余额）
+    reviews: [],            // 统计复盘白板（每个期间一条）
     billsTab: 'due',        // due 本月待付 / all 全部 / overview 今年总览
     currentLedgerId: null,
     ledgerMonth: thisMonth(),
@@ -520,10 +521,11 @@ const App = {
     this.state.loading = true;
     this._loadFailed = false;
     try {
-      const [ledgers, categories, records, budgets, templates, bills, accounts] = await Promise.all([
+      const [ledgers, categories, records, budgets, templates, bills, accounts, reviews] = await Promise.all([
         Store.list('ledgers'), Store.list('categories'), Store.list('records'), Store.list('budgets'), Store.list('templates'),
         Store.listBills().catch(e => { console.warn('待办账单加载失败（不影响账册）', e); return []; }),
-        Store.listAccounts().catch(e => { console.warn('账户盘点加载失败（不影响账册）', e); return []; })
+        Store.listAccounts().catch(e => { console.warn('账户盘点加载失败（不影响账册）', e); return []; }),
+        Store.listReviews().catch(e => { console.warn('复盘白板加载失败（不影响账册）', e); return []; })
       ]);
       let changed = false;
       if (!ledgers.length) {
@@ -681,6 +683,7 @@ const App = {
       this.state.templates = templates;
       this.state.bills = bills || [];
       this.state.accounts = accounts || [];
+      this.state.reviews = reviews || [];
       this.checkListColumns();
       this._cacheSnapshot();
       if (!this.state.currentLedgerId || !ledgers.find(l => l.id === this.state.currentLedgerId)) {
@@ -745,6 +748,7 @@ const App = {
         records: lightRecords, budgets: this.state.budgets, templates: this.state.templates,
         bills: this.state.bills,
         accounts: this.state.accounts,
+        reviews: this.state.reviews,
         currentLedgerId: this.state.currentLedgerId
       };
       localStorage.setItem(key, JSON.stringify(snap));
@@ -773,6 +777,7 @@ const App = {
       this.state.templates = s.templates || [];
       this.state.bills = s.bills || [];
       this.state.accounts = s.accounts || [];
+      this.state.reviews = s.reviews || [];
       const valid = s.currentLedgerId && this.state.ledgers.some(l => l.id === s.currentLedgerId);
       this.state.currentLedgerId = valid ? s.currentLedgerId : (this.state.ledgers[0] && this.state.ledgers[0].id) || null;
       this.renderChrome();
@@ -866,6 +871,7 @@ const App = {
   },
 
   route() {
+    if (this.state.route === 'stats' && this.routeKey() !== 'stats') this._flushReviewSave();
     this.state.route = this.routeKey();
     document.getElementById('page-title').textContent = ROUTE_NAMES[this.state.route];
     document.getElementById('app-view').dataset.route = this.state.route;
@@ -2231,7 +2237,10 @@ const App = {
       title = '预算设置';
       sub = '关注类目月度规划 · 年度总控';
     } else if (route === 'stats') {
-      eyebrow = 'ANALYTICS · ' + (this.state.stats && this.state.stats.month ? this.state.stats.month.replace('-', '.') : month.replace('-', '.'));
+      const sst = this.state.stats || {};
+      eyebrow = 'ANALYTICS · ' + (sst.period === 'year'
+        ? String(sst.year || new Date().getFullYear())
+        : (sst.month ? sst.month.replace('-', '.') : month.replace('-', '.')));
       title = '统计';
       sub = '账单复盘、大类排行与账户盘点';
     } else if (route === 'settings') {
@@ -3686,6 +3695,15 @@ const App = {
   _statsFilterHTML(tabs) {
     const st = this.state.stats;
     const nowYear = new Date().getFullYear();
+    if (st.period === 'month') {
+      const my = Number(String(st.month || '').slice(0, 4));
+      if (my) st.year = String(my);
+    }
+    const year = Number(st.year) || nowYear;
+    const activeMonth = st.period === 'month' ? Number(String(st.month || '').slice(5, 7)) : 0;
+    const canNext = year < nowYear;
+    const monthTabs = Array.from({ length: 12 }, (_, i) =>
+      `<button type="button" class="stats-ptab${activeMonth === i + 1 ? ' on' : ''}" data-pmonth="${i + 1}">${i + 1}月</button>`).join('');
     return `<div class="card stats-toolbar">
       <div class="stats-toolbar-top">${tabs}</div>
       <div class="filter-bar stats-filters">
@@ -3695,44 +3713,77 @@ const App = {
             <option value="all" ${st.scope === 'all' ? 'selected' : ''}>全部账本</option>
           </select>
         </div>
-        ${st.tab === 'analysis' ? `
-        <div class="field"><label>周期</label>
-          <select id="st-period">
-            <option value="month" ${st.period === 'month' ? 'selected' : ''}>月度</option>
-            <option value="year" ${st.period === 'year' ? 'selected' : ''}>年度</option>
-          </select>
-        </div>
-        <div class="field">${st.period === 'month'
-          ? '<label>月份</label><input type="text" id="st-month" class="cal-input" readonly placeholder="选择月份" value="' + st.month + '" data-month="' + st.month + '" data-cal-mode="month">'
-          : '<label>年份</label><input type="text" id="st-year" class="cal-input" readonly placeholder="选择年份" value="' + st.year + '" data-year="' + st.year + '" data-cal-mode="year">'}</div>` : ''}
       </div>
+      ${st.tab === 'analysis' ? `<div class="stats-period-row">
+        <div class="stats-ptabs">
+          <button type="button" class="stats-ptab${st.period === 'year' ? ' on' : ''}" data-pyear-view="1">全年</button>
+          ${monthTabs}
+        </div>
+        <div class="stats-year-nav">
+          <button type="button" data-pynav="-1" title="上一年">‹</button>
+          <b>${year}</b>
+          <button type="button" data-pynav="1" title="下一年" ${canNext ? '' : 'disabled'}>›</button>
+        </div>
+      </div>` : ''}
     </div>`;
   },
   _bindStatsFilters(el) {
     const st = this.state.stats;
     const nowYear = new Date().getFullYear();
     el.querySelectorAll('[data-sttab]').forEach(b => {
-      b.onclick = () => { st.tab = b.dataset.sttab; st.openCat = null; this.closeWishPop(); this.renderStats(); };
+      b.onclick = () => {
+        this._flushReviewSave();
+        st.tab = b.dataset.sttab;
+        st.openCat = null;
+        this.closeWishPop();
+        this.renderStats();
+      };
     });
     const sc = el.querySelector('#st-scope');
     if (sc) sc.onchange = e => { st.scope = e.target.value; this.renderStats(); };
-    const pe = el.querySelector('#st-period');
-    if (pe) pe.onchange = e => { st.period = e.target.value; this.renderStats(); };
-    const mi = el.querySelector('#st-month'), yi = el.querySelector('#st-year');
-    if (mi) {
-      mi.onclick = () => this.openCalendar(mi, 'month');
-      mi.onchange = e => { st.month = e.target.value || st.month; this.renderStats(); };
-    }
-    if (yi) {
-      yi.onclick = () => this.openCalendar(yi, 'year');
-      yi.onchange = e => { st.year = String(Math.max(2000, Math.min(2100, Number(e.target.value) || nowYear))); this.renderStats(); };
-    }
+    el.querySelectorAll('[data-pyear-view]').forEach(b => {
+      b.onclick = () => {
+        this._flushReviewSave();
+        st.period = 'year';
+        st.year = String(st.year || nowYear);
+        this.renderStats();
+      };
+    });
+    el.querySelectorAll('[data-pmonth]').forEach(b => {
+      b.onclick = () => {
+        this._flushReviewSave();
+        const m = String(Number(b.dataset.pmonth)).padStart(2, '0');
+        st.period = 'month';
+        st.month = (st.year || String(nowYear)) + '-' + m;
+        this.renderStats();
+      };
+    });
+    el.querySelectorAll('[data-pynav]').forEach(b => {
+      b.onclick = () => {
+        this._flushReviewSave();
+        const dir = Number(b.dataset.pynav);
+        const cur = Number(st.year) || nowYear;
+        const y = Math.max(2000, Math.min(nowYear, cur + dir));
+        if (y === cur) return;
+        st.year = String(y);
+        if (st.period === 'month') {
+          const m = String(st.month || '').slice(5, 7) || '01';
+          st.month = y + '-' + m;
+        }
+        this.renderStats();
+      };
+    });
   },
 
   renderStats() {
     const el = document.getElementById('view-stats');
     const st = this.state.stats;
     if (!st.tab) st.tab = 'analysis';
+    this._flushReviewSave();
+    if (this._reviewSelHandler) {
+      document.removeEventListener('selectionchange', this._reviewSelHandler);
+      this._reviewSelHandler = null;
+    }
     const scopeLedgerId = st.scope === 'all' ? null : this.state.currentLedgerId;
     const recs = this.state.records.filter(r => (!scopeLedgerId || r.ledger_id === scopeLedgerId));
     const kindOfRec = r => r.kind || (scopeLedgerId ? this.kindOf(scopeLedgerId, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
@@ -3813,77 +3864,9 @@ const App = {
       .sort((a, b) => b.amount - a.amount);
     const maxCat = (cats[0] && cats[0].amount) || 1;
 
-    // 预算：月度看关注类目月度规划合计，年度看年度总控
-    const leds = scopeLedgerId ? [scopeLedgerId] : this.state.ledgers.map(l => l.id);
-    const monthLimit = this.state.budgets.filter(b => leds.includes(b.ledger_id) && !isBudgetMeta(b) && Number(b.amount) > 0)
-      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
-    const annualLimit = this.state.budgets.filter(b => leds.includes(b.ledger_id) && b.category === BUDGET_ANNUAL && String(b.sub) === String(st.year))
-      .reduce((s, b) => s + (Number(b.amount) || 0), 0);
-    const limit = st.period === 'month' ? monthLimit : annualLimit;
-
-    // 文字复盘：月度看日均/环比，年度看月均/最高月/同比
     const isMonth = st.period === 'month';
-    const reviewCats = cats;
-    const topCat = cats[0] || null;
-    const topSub = topCat && topCat.subs[0] ? topCat.subs[0] : null;
-    let inc = null, dec = null;
-    cats.forEach(c => c.subs.forEach(s => {
-      const d = s.amount - s.prev;
-      if (d > 0 && (!inc || d > inc.d)) inc = { cat: c.name, sub: s.name, d, amount: s.amount, prev: s.prev };
-      if (d < 0 && (!dec || d < dec.d)) dec = { cat: c.name, sub: s.name, d, amount: s.amount, prev: s.prev };
-    }));
     const hasPrev = inPrev.length > 0;
     const periodTitle = isMonth ? this._monthLabel(st.month) : st.year + '年';
-    const prevLabel = isMonth ? this._monthLabel(prevPeriod) : prevPeriod + '年';
-    const [py, pm] = isMonth ? st.month.split('-').map(Number) : [Number(st.year), 12];
-    const daysInMonth = isMonth ? new Date(py, pm, 0).getDate() : 0;
-    const expenseCount = expenseRecs.length;
-    const dailyAvg = isMonth ? expense / Math.max(1, daysInMonth) : 0;
-    const nowDate = new Date();
-    const elapsedMonths = isMonth ? 0 : (Number(st.year) === nowDate.getFullYear() ? nowDate.getMonth() + 1 : 12);
-    const monthlyAvg = isMonth ? 0 : expense / Math.max(1, elapsedMonths);
-    let bestMonth = null, activeMonths = 0;
-    if (!isMonth) {
-      const byMonth = {};
-      expenseRecs.forEach(r => { const k = monthOf(r.date); byMonth[k] = (byMonth[k] || 0) + (Number(r.amount) || 0); });
-      const entries = Object.entries(byMonth).sort((a, b) => b[1] - a[1]);
-      activeMonths = entries.length;
-      if (entries.length) bestMonth = { key: entries[0][0], amount: entries[0][1] };
-    }
-    const savingRate = income > 0 ? (income - expense) / income * 100 : null;
-    const periodWord = isMonth ? '本月' : '全年';
-    const compareWord = isMonth ? '上月' : '上年';
-    const nextWord = isMonth ? '下个月' : '明年';
-    let sumBudget, sumTop, sumChange, sumExtra;
-    if (limit > 0) {
-      const remain = limit - expense;
-      sumBudget = `${periodWord}预算是 ${fmtMoney(limit)}，实际花费 ${fmtMoney(expense)}，${remain >= 0 ? '结余' : '超支'}了 ${fmtMoney(Math.abs(remain))}。`;
-    } else {
-      sumBudget = `${periodWord}还没有设置预算，实际花费 ${fmtMoney(expense)}。`;
-    }
-    if (topCat) {
-      const subTxt = topSub ? `，其中【${esc(topSub.name)}】${fmtMoney(topSub.amount)}` : '';
-      sumTop = `梳理下来发现，${periodWord}花钱最多的地方是【${esc(topCat.name)}】${subTxt}，占${periodWord}总支出的 ${expense ? (topCat.amount / expense * 100).toFixed(1) : 0}%。`;
-    } else {
-      sumTop = '本期还没有支出记录，先记几笔再来复盘吧。';
-    }
-    if (hasPrev && inc) {
-      const pct = inc.prev > 0 ? '（+' + (inc.d / inc.prev * 100).toFixed(0) + '%）' : '';
-      sumChange = `变化最明显的是「${esc(inc.cat)} · ${esc(inc.sub)}」，较${compareWord}多花了 ${fmtMoney(inc.d)}${pct}，${nextWord}可以优先关注这一项。`;
-    } else if (hasPrev && dec) {
-      sumChange = `整体支出较${compareWord}减少 ${fmtMoney(Math.abs(dec.d))}，主要是「${esc(dec.cat)} · ${esc(dec.sub)}」降了下来，保持这个节奏就好。`;
-    } else if (hasPrev) {
-      sumChange = `本期各类目支出与${compareWord}基本持平，继续保持。`;
-    } else {
-      sumChange = `这是第一份复盘，先作为基线；${nextWord}开始会自动对比变化。`;
-    }
-    if (isMonth) {
-      sumExtra = `本月共 ${expenseCount} 笔支出，${daysInMonth} 天日均 ${fmtMoney(dailyAvg)}。`;
-    } else {
-      sumExtra = bestMonth
-        ? `全年共 ${expenseCount} 笔支出，月均 ${fmtMoney(monthlyAvg)}；最高是 ${Number(bestMonth.key.slice(5))} 月（${fmtMoney(bestMonth.amount)}），有支出的月份 ${activeMonths} 个。`
-        : '全年暂无支出记录。';
-    }
 
     const openCat = st.openCat === null ? ((cats[0] && cats[0].name) || '') : st.openCat;
 
@@ -3894,6 +3877,8 @@ const App = {
         <div class="stat-card"><div class="stat-label">结余</div><div class="stat-value" style="color:${income - expense >= 0 ? 'var(--purple)' : 'var(--danger)'}">${fmtMoney(income - expense)}</div></div>
         <div class="stat-card"><div class="stat-label">记录数</div><div class="stat-value">${inPeriod.length}</div></div>
       </div>
+
+      ${this._reviewBoardHTML(st, expenseRecs, periodTitle)}
 
       <div class="stats-layout">
         <aside class="stats-charts">
@@ -3923,29 +3908,6 @@ const App = {
         </aside>
 
         <div class="stats-main">
-          <div class="card review-card">
-            <div class="review-head">
-              <div class="review-title">📒【${periodTitle}】${isMonth ? '月度' : '年度'}账单复盘</div>
-              <span class="review-badge ${isMonth ? 'month' : 'year'}">${isMonth ? 'MONTHLY' : 'YEARLY'}</span>
-            </div>
-            <div class="review-scope">统计范围：${periodTitle} · 对比 ${prevLabel}</div>
-            <div class="review-kpis">
-              <div class="review-kpi"><span>💰 总收入</span><b>${fmtMoney(income)}</b></div>
-              <div class="review-kpi"><span>💸 总支出</span><b>${fmtMoney(expense)}</b></div>
-              <div class="review-kpi"><span>${isMonth ? '📅 日均支出' : '📅 月均支出'}</span><b>${fmtMoney(isMonth ? dailyAvg : monthlyAvg)}</b></div>
-              <div class="review-kpi"><span>🏦 结余率</span><b>${savingRate === null ? '—' : savingRate.toFixed(1) + '%'}</b></div>
-            </div>
-            <div class="review-sep">——— 各大项支出 ———</div>
-            <div class="review-cats">
-              ${reviewCats.map(c => `<div class="review-cat"><span>${c.emoji} ${esc(c.name)}</span><b>${fmtMoney(c.amount)}</b></div>`).join('') || '<div class="review-empty">本期暂无支出</div>'}
-            </div>
-            <div class="review-sep">——— 复盘小结 ———</div>
-            <p class="review-sum">${sumBudget}</p>
-            <p class="review-sum">${sumExtra}</p>
-            <p class="review-sum">${sumTop}</p>
-            <p class="review-sum">${sumChange}</p>
-          </div>
-
           <div class="card">
             <div class="card-head">
               <div><div class="card-title">大类支出排行</div><div class="card-sub">按金额从高到低 · 点击大类展开小类，悬停小类看总结</div></div>
@@ -3984,6 +3946,7 @@ const App = {
 
     // 绑定
     this._bindStatsFilters(el);
+    this._bindReviewBoard(el, expenseRecs);
     el.querySelector('#st-pie').onchange = e => { st.pie = e.target.value; this.renderStats(); };
     el.querySelectorAll('[data-cat-toggle]').forEach(b => {
       b.onclick = () => {
@@ -4089,6 +4052,310 @@ const App = {
       </div>`;
     document.body.appendChild(pop);
     this._placeSubPop(pop, anchor);
+  },
+
+  /* ---------- 统计复盘白板 ---------- */
+  _reviewKeyOf(st) { return st.period === 'month' ? st.month : st.year; },
+  _reviewOf(st) {
+    const key = this._reviewKeyOf(st);
+    return (this.state.reviews || []).find(r => r.period_type === st.period && r.period === key) || null;
+  },
+  _reviewHighlights(review) {
+    const h = (review && review.highlights) || {};
+    return {
+      satisfied: Array.isArray(h.satisfied) ? h.satisfied : [],
+      unsatisfied: Array.isArray(h.unsatisfied) ? h.unsatisfied : []
+    };
+  },
+  _reviewSnap(r) {
+    return {
+      id: r.id,
+      category: r.category || '',
+      sub: r.sub || '',
+      amount: Number(r.amount) || 0,
+      date: r.date || '',
+      note: r.note || r.remark || ''
+    };
+  },
+  _reviewMentionHTML(snap) {
+    const label = '【' + (snap.category || '未分类') + (snap.sub ? ' · ' + snap.sub : '') + ' ¥' + fmtMoney(snap.amount, { plain: true }) + '】';
+    return '<span class="review-mention">' + esc(label) + '</span>&nbsp;';
+  },
+  _reviewHighlightGroupsHTML(hi) {
+    const chip = (x, cls) => `<button type="button" class="re-chip ${cls}" data-re-chip="${esc(x.id)}" title="插入到正文">${esc(x.sub || x.category || '未分类')}<b>¥${fmtMoney(x.amount, { plain: true })}</b><em>＋</em></button>`;
+    return `<div class="re-hl-group"><div class="re-hl-title">👍 满意支出</div><div class="re-chips">${hi.satisfied.map(x => chip(x, 'sat')).join('') || '<span class="re-hl-empty">点右侧 👍 选几条</span>'}</div></div>
+      <div class="re-hl-group"><div class="re-hl-title">👎 不满意支出</div><div class="re-chips">${hi.unsatisfied.map(x => chip(x, 'uns')).join('') || '<span class="re-hl-empty">点右侧 👎 选几条</span>'}</div></div>`;
+  },
+  _reviewEvidenceRowHTML(r, hi) {
+    const snap = this._reviewSnap(r);
+    const sat = hi.satisfied.some(x => x.id === r.id);
+    const uns = hi.unsatisfied.some(x => x.id === r.id);
+    const search = (snap.category + ' ' + snap.sub + ' ' + snap.note + ' ' + snap.date).toLowerCase();
+    return `<div class="re-item" data-re-id="${esc(r.id)}" data-search="${esc(search)}">
+      <div class="re-item-main">
+        <span class="re-date">${esc(String(snap.date || '').slice(5))}</span>
+        <span class="re-title">${catEmoji(snap.category)} ${esc(snap.sub || snap.category || '未分类')}</span>
+        ${snap.note ? `<span class="re-note">${esc(snap.note)}</span>` : ''}
+      </div>
+      <b class="re-amt">¥${fmtMoney(snap.amount, { plain: true })}</b>
+      <div class="re-acts">
+        <button type="button" class="re-act" data-re-insert="${esc(r.id)}" title="插入到正文">＋</button>
+        <button type="button" class="re-act mark${sat ? ' on' : ''}" data-re-mark="satisfied" data-re-id="${esc(r.id)}" title="标记为满意的支出">👍</button>
+        <button type="button" class="re-act mark${uns ? ' on' : ''}" data-re-mark="unsatisfied" data-re-id="${esc(r.id)}" title="标记为不满意的支出">👎</button>
+      </div>
+    </div>`;
+  },
+  _reviewToolbarHTML() {
+    const b = (cmd, label, title) => `<button type="button" class="rt-btn" data-rcmd="${cmd}" title="${title}">${label}</button>`;
+    const svg = inner => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
+    const ico = (cmd, inner, title) => `<button type="button" class="rt-btn" data-rcmd="${cmd}" title="${title}">${svg(inner)}</button>`;
+    return `<div class="review-toolbar" id="review-toolbar">
+      ${b('bold', '<b>B</b>', '加粗')}
+      ${b('italic', '<i>I</i>', '斜体')}
+      ${b('underline', '<u>U</u>', '下划线')}
+      ${b('strikeThrough', '<s>S</s>', '删除线')}
+      <span class="rt-sep"></span>
+      <button type="button" class="rt-btn" data-rblock="h3" title="小标题"><b>H</b></button>
+      <button type="button" class="rt-btn" data-rblock="blockquote" title="引用">${svg('<path d="M7 7h4v5H8c0 2-1 3-3 3v-2c1 0 2-1 2-3H7zM15 7h4v5h-3c0 2-1 3-3 3v-2c1 0 2-1 2-3h-2z"/>')}</button>
+      ${ico('insertUnorderedList', '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="5" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="18" r="1.4" fill="currentColor" stroke="none"/>', '无序列表')}
+      ${b('insertOrderedList', '1.', '有序列表')}
+      ${ico('hiliteColor', '<path d="m8 15 7-9 4 3-7 9z"/><path d="M6 15h6v3H6z"/><path d="M4 21h10"/>', '高亮')}
+      <span class="rt-sep"></span>
+      ${ico('undo', '<path d="M9 7 5 11l4 4"/><path d="M5 11h9a5 5 0 0 1 0 10h-2"/>', '撤销')}
+      ${ico('redo', '<path d="m15 7 4 4-4 4"/><path d="M19 11h-9a5 5 0 0 0 0 10h2"/>', '重做')}
+      <button type="button" class="rt-btn" data-rclear="1" title="清除格式">${svg('<path d="m7 16 7-7 4 4-7 7z"/><path d="M4 20h10"/>')}</button>
+    </div>`;
+  },
+  _reviewBoardHTML(st, expenseRecs, periodTitle) {
+    const isMonth = st.period === 'month';
+    const review = this._reviewOf(st);
+    const hi = this._reviewHighlights(review);
+    const content = this._sanitizeReviewHTML(review ? review.content : '');
+    const sorted = expenseRecs.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
+    const shown = sorted.slice(0, 120);
+    const rows = shown.map(r => this._reviewEvidenceRowHTML(r, hi)).join('');
+    return `<div class="card review-board" id="review-board">
+      <div class="review-board-head">
+        <div>
+          <div class="card-title">📝 ${periodTitle} · ${isMonth ? '月度' : '年度'}复盘</div>
+          <div class="card-sub">写下${isMonth ? '这个月' : '这一年'}的心得，从右侧插入支出作为证据 · 自动保存</div>
+        </div>
+        <span class="review-save-state" id="review-save-state">${review ? '已保存' : '未填写'}</span>
+      </div>
+      ${Store.reviewsMissing ? '<div class="review-missing">云端尚未创建 stats_reviews 表，复盘暂时只保存在本浏览器。请在 Supabase 执行建表 SQL 后刷新。</div>' : ''}
+      <div class="review-board-body">
+        <div class="review-editor-wrap">
+          ${this._reviewToolbarHTML()}
+          <div class="review-editor" id="review-editor" contenteditable="true" spellcheck="false" data-placeholder="${isMonth ? '写下这个月的消费心得，可以从右侧插入支出…' : '写下这一年的消费心得，可以从右侧插入支出…'}">${content}</div>
+          <div class="review-editor-foot">支持加粗、斜体、列表、引用、高亮 · 内容自动保存</div>
+        </div>
+        <aside class="review-evidence">
+          <div class="re-head"><span>本期支出素材</span><em>${expenseRecs.length} 笔${sorted.length > shown.length ? ' · 按金额取前 ' + shown.length + ' 笔' : ''}</em></div>
+          <input class="re-search" id="review-search" type="text" placeholder="搜索分类 / 备注…" autocomplete="off">
+          <div class="re-highlights" id="review-highlights">${this._reviewHighlightGroupsHTML(hi)}</div>
+          <div class="re-list" id="review-expense-list">${rows || '<div class="re-empty">本期暂无支出记录</div>'}</div>
+        </aside>
+      </div>
+    </div>`;
+  },
+  _sanitizeReviewHTML(html) {
+    const box = document.createElement('div');
+    box.innerHTML = html || '';
+    const allowed = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'UL', 'OL', 'LI', 'H3', 'H4', 'BLOCKQUOTE', 'MARK', 'SPAN']);
+    const drop = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'IMG', 'VIDEO', 'AUDIO']);
+    const walk = node => {
+      [...node.children].forEach(el => {
+        if (drop.has(el.tagName)) { el.remove(); return; }
+        walk(el);
+        if (!allowed.has(el.tagName)) { el.replaceWith(...el.childNodes); return; }
+        [...el.attributes].forEach(a => {
+          if (a.name === 'class' && el.tagName === 'SPAN' && /review-mention/.test(a.value)) return;
+          if (a.name === 'style' && (el.tagName === 'SPAN' || el.tagName === 'MARK')) {
+            const bg = el.style.backgroundColor;
+            el.removeAttribute('style');
+            if (bg && /^(rgb|#|hsl)/i.test(bg)) el.style.backgroundColor = bg;
+            return;
+          }
+          el.removeAttribute(a.name);
+        });
+      });
+    };
+    walk(box);
+    return box.innerHTML;
+  },
+  _bindReviewBoard(el, expenseRecs) {
+    const st = this.state.stats;
+    this._reviewExpenses = expenseRecs || [];
+    const review = this._reviewOf(st);
+    const hi = this._reviewHighlights(review);
+    this._reviewHighlightsState = hi;
+    this._reviewDirty = false;
+    const editor = el.querySelector('#review-editor');
+    const toolbar = el.querySelector('#review-toolbar');
+    if (!editor || !toolbar) return;
+    if (this._reviewSelHandler) { document.removeEventListener('selectionchange', this._reviewSelHandler); this._reviewSelHandler = null; }
+    clearTimeout(this._reviewTimer);
+    this._reviewTimer = null;
+
+    const saveRange = () => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && editor.contains(sel.anchorNode)) this._reviewRange = sel.getRangeAt(0).cloneRange();
+    };
+    const syncToolbar = () => {
+      ['bold', 'italic', 'underline', 'strikeThrough', 'insertUnorderedList', 'insertOrderedList'].forEach(cmd => {
+        const b = toolbar.querySelector('[data-rcmd="' + cmd + '"]');
+        if (b) b.classList.toggle('on', document.queryCommandState(cmd));
+      });
+    };
+    this._reviewSelHandler = () => { saveRange(); syncToolbar(); };
+    document.addEventListener('selectionchange', this._reviewSelHandler);
+
+    editor.addEventListener('keyup', saveRange);
+    editor.addEventListener('mouseup', saveRange);
+    editor.addEventListener('focus', saveRange);
+    editor.addEventListener('input', () => this._reviewScheduleSave(editor));
+    editor.addEventListener('blur', () => { this._flushReviewSave(); });
+    editor.addEventListener('paste', e => {
+      e.preventDefault();
+      const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      document.execCommand('insertText', false, text);
+    });
+
+    toolbar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
+    toolbar.querySelectorAll('button').forEach(btn => {
+      btn.onclick = () => {
+        editor.focus();
+        if (this._reviewRange) {
+          const sel = window.getSelection();
+          sel.removeAllRanges();
+          sel.addRange(this._reviewRange);
+        }
+        if (btn.dataset.rclear) {
+          document.execCommand('removeFormat', false, null);
+          document.execCommand('formatBlock', false, 'p');
+        } else if (btn.dataset.rblock) {
+          document.execCommand('formatBlock', false, btn.dataset.rblock);
+        } else if (btn.dataset.rcmd) {
+          document.execCommand(btn.dataset.rcmd, false, btn.dataset.rcmd === 'hiliteColor' ? '#F6E7C6' : null);
+        }
+        this._reviewScheduleSave(editor);
+        syncToolbar();
+      };
+    });
+
+    const list = el.querySelector('#review-expense-list');
+    if (list) {
+      list.addEventListener('click', e => {
+        const ins = e.target.closest('[data-re-insert]');
+        if (ins) { this._reviewInsertExpense(ins.dataset.reInsert); return; }
+        const mark = e.target.closest('[data-re-mark]');
+        if (mark) this._reviewToggleMark(mark.dataset.reMark, mark.dataset.reId);
+      });
+    }
+    const hlBox = el.querySelector('#review-highlights');
+    if (hlBox) {
+      hlBox.addEventListener('click', e => {
+        const chip = e.target.closest('[data-re-chip]');
+        if (chip) this._reviewInsertExpense(chip.dataset.reChip);
+      });
+    }
+    const search = el.querySelector('#review-search');
+    if (search) {
+      search.addEventListener('input', () => {
+        const q = search.value.trim().toLowerCase();
+        if (!list) return;
+        list.querySelectorAll('.re-item').forEach(item => {
+          item.hidden = !!q && (item.dataset.search || '').indexOf(q) < 0;
+        });
+      });
+    }
+  },
+  _reviewScheduleSave(editor) {
+    this._reviewDirty = true;
+    const stateEl = document.getElementById('review-save-state');
+    if (stateEl) stateEl.textContent = '编辑中…';
+    clearTimeout(this._reviewTimer);
+    this._reviewTimer = setTimeout(() => this._saveReviewNow(), 800);
+  },
+  _flushReviewSave() {
+    clearTimeout(this._reviewTimer);
+    this._reviewTimer = null;
+    if (this._reviewDirty) this._saveReviewNow();
+  },
+  _saveReviewNow() {
+    const editor = document.getElementById('review-editor');
+    if (!editor) { this._reviewDirty = false; return; }
+    const st = this.state.stats;
+    const content = this._sanitizeReviewHTML(editor.innerHTML);
+    const highlights = this._reviewHighlightsState || { satisfied: [], unsatisfied: [] };
+    const key = this._reviewKeyOf(st);
+    const row = { period_type: st.period, period: key, content, highlights };
+    const idx = (this.state.reviews || []).findIndex(r => r.period_type === st.period && r.period === key);
+    if (idx >= 0) this.state.reviews[idx] = { ...this.state.reviews[idx], ...row };
+    else this.state.reviews.push({ ...row, id: 'tmp-' + key });
+    this._reviewDirty = false;
+    const stateEl = document.getElementById('review-save-state');
+    if (stateEl) stateEl.textContent = '保存中…';
+    Store.saveReview(row).then(saved => {
+      if (saved) {
+        const i = (this.state.reviews || []).findIndex(r => r.period_type === row.period_type && r.period === row.period);
+        if (i >= 0) this.state.reviews[i] = saved; else this.state.reviews.push(saved);
+      }
+      const s2 = document.getElementById('review-save-state');
+      if (s2 && !this._reviewDirty) s2.textContent = '已保存';
+    }).catch(e => {
+      const s2 = document.getElementById('review-save-state');
+      if (s2) s2.textContent = '保存失败';
+      this.toast(e.message || '复盘保存失败', 'err');
+    });
+  },
+  _reviewExpenseById(id) {
+    return (this._reviewExpenses || []).find(r => r.id === id) || null;
+  },
+  _reviewInsertExpense(id) {
+    const rec = this._reviewExpenseById(id);
+    if (!rec) return;
+    const editor = document.getElementById('review-editor');
+    if (!editor) return;
+    editor.focus();
+    if (this._reviewRange && editor.contains(this._reviewRange.commonAncestorContainer)) {
+      const sel = window.getSelection();
+      sel.removeAllRanges();
+      sel.addRange(this._reviewRange);
+    } else {
+      const sel = window.getSelection();
+      const range = document.createRange();
+      range.selectNodeContents(editor);
+      range.collapse(false);
+      sel.removeAllRanges();
+      sel.addRange(range);
+    }
+    document.execCommand('insertHTML', false, this._reviewMentionHTML(this._reviewSnap(rec)));
+    this._reviewScheduleSave(editor);
+  },
+  _reviewToggleMark(kind, id) {
+    const rec = this._reviewExpenseById(id);
+    if (!rec) return;
+    const hi = this._reviewHighlightsState || { satisfied: [], unsatisfied: [] };
+    const snap = this._reviewSnap(rec);
+    const list = hi[kind];
+    const idx = list.findIndex(x => x.id === id);
+    if (idx >= 0) list.splice(idx, 1);
+    else {
+      if (kind === 'satisfied') hi.unsatisfied = hi.unsatisfied.filter(x => x.id !== id);
+      else hi.satisfied = hi.satisfied.filter(x => x.id !== id);
+      list.push(snap);
+    }
+    this._reviewHighlightsState = hi;
+    const box = document.getElementById('review-highlights');
+    if (box) box.innerHTML = this._reviewHighlightGroupsHTML(hi);
+    const listEl = document.getElementById('review-expense-list');
+    if (listEl) {
+      listEl.querySelectorAll('[data-re-mark][data-re-id="' + id + '"]').forEach(b => {
+        b.classList.toggle('on', hi[b.dataset.reMark].some(x => x.id === id));
+      });
+    }
+    this._reviewScheduleSave(document.getElementById('review-editor'));
   },
 
   /* ---------- 账户盘点 ---------- */
@@ -7813,6 +8080,18 @@ begin
   -- 账户盘点：每期备注 / 盘点日期（meta = {"2026-H2":{"note":"","checked_at":"2026-12-04"}}）
   execute $ddl$ alter table account_snapshots add column if not exists meta jsonb not null default '{}'::jsonb $ddl$;
 
+  -- 统计复盘白板（每个期间一条：HTML 正文 + 满意/不满意支出快照）
+  execute $ddl$ create table if not exists stats_reviews (
+    id uuid primary key default gen_random_uuid(),
+    user_id uuid not null references auth.users(id) on delete cascade,
+    period_type text not null default 'month',
+    period text not null default '',
+    content text not null default '',
+    highlights jsonb not null default '{}'::jsonb,
+    updated_at timestamptz not null default now()
+  ) $ddl$;
+  execute $ddl$ create unique index if not exists stats_reviews_user_period_uidx on stats_reviews(user_id, period_type, period) $ddl$;
+
   -- 账单标签列（多选标签，文本数组）
   execute $ddl$ alter table records add column if not exists tags text[] not null default '{}'::text[] $ddl$;
 
@@ -7862,6 +8141,7 @@ begin
   execute $ddl$ alter table bills      enable row level security $ddl$;
   execute $ddl$ alter table travel_state enable row level security $ddl$;
   execute $ddl$ alter table account_snapshots enable row level security $ddl$;
+  execute $ddl$ alter table stats_reviews enable row level security $ddl$;
 
   execute $ddl$ drop policy if exists "own ledgers" on ledgers $ddl$;
   execute $ddl$ create policy "own ledgers" on ledgers for all
@@ -7899,7 +8179,11 @@ begin
   execute $ddl$ create policy "own account_snapshots" on account_snapshots for all
     using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
 
-  return 'done：9 张表已创建（含 banners、bills、travel_state、account_snapshots），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
+  execute $ddl$ drop policy if exists "own stats_reviews" on stats_reviews $ddl$;
+  execute $ddl$ create policy "own stats_reviews" on stats_reviews for all
+    using (auth.uid() = user_id) with check (auth.uid() = user_id) $ddl$;
+
+  return 'done：10 张表已创建（含 banners、bills、travel_state、account_snapshots、stats_reviews），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
 end
 $fn$;`;
 
