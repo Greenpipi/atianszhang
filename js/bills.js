@@ -337,7 +337,7 @@
               <span class="badge ${income ? 'badge-income' : 'badge-expense'}">${income ? '收入' : '支出'}</span>
               <span class="badge badge-${st.cls}">${esc(st.label)}</span>
               ${isAuto ? '<span class="badge badge-auto">自动</span>' : ''}
-              ${st.state === 'paid' && b.paid_record_id ? '<span class="badge badge-green">已入账</span>' : ''}
+              ${st.state === 'paid' && b.paid_record_id ? '<span class="badge badge-green">已记入账册</span>' : ''}
               ${b.paused ? '<span class="badge badge-gray">已暂停</span>' : ''}
             </div>
             <div class="bill-meta">${esc(billDueText(b))}</div>
@@ -400,15 +400,9 @@
       const payMethod = billPayMethod(d);
       const isYearly = d.cycle === 'yearly';
       const isCustomCycle = d.cycle === 'custom';
-      // 大类 / 小类：与「新增记账」完全一致（大类来自账本分类，小类取该大类下的子类）
-      const ledgerId = this.state.currentLedgerId || ((this.state.ledgers || [])[0] || {}).id;
-      const cats = this.catsOf(ledgerId);
+      // 大类 / 小类：合并所有账本的分类，保证切到「收入待办」一定能看到 综合收入 / 工资 等收入分类
       let curKind = billKind(d);
-      // 按「支出 / 收入」筛选可选的账本大类（收入待办只列收入类大类）
-      const catsOfKind = k => {
-        const pool = cats.filter(c => ((c.kind === 'income') ? 'income' : 'expense') === k);
-        return pool.length ? pool : cats;
-      };
+      const catsOfKind = k => this.billCatPool(k);
       const firstCatOf = k => {
         const pool = catsOfKind(k);
         if (k === 'income') return ((pool.find(c => c.kind === 'income') || pool[0] || {}).name || '');
@@ -416,14 +410,17 @@
       };
       const pool0 = catsOfKind(curKind);
       const defCat = (d.cat && pool0.some(c => c.name === d.cat)) ? d.cat : firstCatOf(curKind);
-      const catOpts = pool0.map(c => `<option value="${esc(c.name)}" ${defCat === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+      const catOpts = pool0.length
+        ? pool0.map(c => `<option value="${esc(c.name)}" ${defCat === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('')
+        : '<option value="">（暂无收入分类）</option>';
       const subsOf = (name, k) => {
-        const c = this.catByName(ledgerId, name);
+        const c = catsOfKind(k).find(x => x.name === name);
         const list = ((c && c.subs) || []).slice();
         // 合并 10 种预设类型，保证还没建过小类时也能直接选到房贷 / 水电燃气等（仅支出）
         if (k !== 'income') BILL_TYPES.forEach(t => { if (!list.includes(t.name)) list.push(t.name); });
         return list;
       };
+      const incomePoolEmpty = catsOfKind('income').length === 0;
       const firstSubs = subsOf(defCat, curKind);
       const defSub = firstSubs.includes(d.sub) ? d.sub
         : (firstSubs.includes(d.btype) ? d.btype : (firstSubs[0] || ''));
@@ -440,6 +437,7 @@
               <button type="button" data-kind="expense" class="${curKind === 'expense' ? 'on' : ''}">支出待办</button>
               <button type="button" data-kind="income" class="${curKind === 'income' ? 'on' : ''}">收入待办</button>
             </div>
+            <p class="bill-form-tip bill-warn" id="bm-kind-tip" ${curKind === 'income' && incomePoolEmpty ? '' : 'hidden'}>当前没有「收入」类分类，请先到「设置 → 分类」新增收入大类（如综合收入），再回来创建收入待办。</p>
           </div>
           <div class="field-row">
             <div class="field"><label>大类</label><select id="bm-cat">${catOpts}</select></div>
@@ -514,9 +512,13 @@
       // 支出 / 收入 切换：重建大类（收入只列收入类大类）、金额校验与提示
       const kindSync = () => {
         const pool = catsOfKind(curKind);
-        catSel.innerHTML = pool.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+        catSel.innerHTML = pool.length
+          ? pool.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('')
+          : '<option value="">（暂无收入分类）</option>';
         fillSubs();
         this.enhanceSelects(catSel);
+        const emptyTip = $('bm-kind-tip');
+        if (emptyTip) emptyTip.hidden = !(curKind === 'income' && !pool.length);
         const amtEl = $('bm-amount');
         if (curKind === 'income') {
           amtEl.setAttribute('type', 'text');
@@ -594,6 +596,9 @@
         const cat = catSel.value || '';
         const sub = subSel.value || '';
         if (!cat || !sub) return this.toast('请选择大类和小类', 'err');
+        if (curKind === 'income' && this.catKindOf(cat) !== 'income') {
+          return this.toast('收入待办请选择收入类大类（如综合收入）', 'err');
+        }
         const cycle = cycleSel.value;
         const cycleMonths = Math.max(1, Math.min(60, parseInt($('bm-cycmonths').value, 10) || 1));
         const dueDay = Math.max(1, Math.min(31, parseInt($('bm-dueday').value, 10) || 1));
@@ -631,7 +636,11 @@
             this.toast('待办账单已更新', 'ok');
           } else {
             const created = await Store.insert('bills', Object.assign({ paused: false, paid_period: '' }, row));
-            if (created && created.id && !billList().some(x => x.id === created.id)) this.state.bills.push(created);
+            if (created && created.id) {
+              // 云端若还没有 kind 列，返回行会缺字段；本地补上，刷新后由分类自动推断
+              created.kind = curKind;
+              if (!billList().some(x => x.id === created.id)) this.state.bills.push(created);
+            }
             this.toast('待办账单已创建', 'ok');
           }
           this.closeModal();
@@ -693,7 +702,10 @@
     async _settleBill(b, occurrence, amount, by) {
       const prevPeriod = b.paid_period || '';
       const income = billIsIncome(b);
-      const ledgerId = this.state.currentLedgerId || ((this.state.ledgers || [])[0] || {}).id;
+      const curLid = this.state.currentLedgerId || ((this.state.ledgers || [])[0] || {}).id;
+      // 大类若不在当前账本（收入分类挂在别的账本）就写到拥有该大类的账本，账册里才能正确归类
+      const owner = !this.catByName(curLid, b.cat) && (this.state.categories || []).find(c => c.name === b.cat);
+      const ledgerId = (owner && owner.ledger_id) || curLid;
       if (!ledgerId) throw new Error('请先选择一个账本');
       const target = this._billEntryTarget(b, ledgerId);
       const nowIso = new Date().toISOString();

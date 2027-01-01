@@ -684,6 +684,7 @@ const App = {
       this.state.bills = bills || [];
       this.state.accounts = accounts || [];
       this.state.reviews = reviews || [];
+      this.normalizeBillKinds();
       this.checkListColumns();
       this._cacheSnapshot();
       if (!this.state.currentLedgerId || !ledgers.find(l => l.id === this.state.currentLedgerId)) {
@@ -778,6 +779,7 @@ const App = {
       this.state.bills = s.bills || [];
       this.state.accounts = s.accounts || [];
       this.state.reviews = s.reviews || [];
+      this.normalizeBillKinds();
       const valid = s.currentLedgerId && this.state.ledgers.some(l => l.id === s.currentLedgerId);
       this.state.currentLedgerId = valid ? s.currentLedgerId : (this.state.ledgers[0] && this.state.ledgers[0].id) || null;
       this.renderChrome();
@@ -938,6 +940,34 @@ const App = {
   kindOf(ledgerId, catName) {
     const c = this.catByName(ledgerId, catName);
     return c ? c.kind : 'expense';
+  },
+  /* 大类属于收入还是支出：跨账本查找，命中任一收入分类即算收入 */
+  catKindOf(catName) {
+    const hit = (this.state.categories || []).find(c => c.name === catName);
+    return hit && hit.kind === 'income' ? 'income' : 'expense';
+  },
+  /* 按收支类型汇总大类：先用当前账本的分类，没有这一类时再汇总全部账本
+     （收入分类常建在别的账本，兜底后收入待办也能选到 综合收入 / 工资） */
+  billCatPool(kind) {
+    const lid = this.state.currentLedgerId;
+    const norm = c => c.kind === 'income' ? 'income' : 'expense';
+    const own = (this.state.categories || []).filter(c => c.ledger_id === lid && norm(c) === kind);
+    if (own.length) return own.map(c => ({ name: c.name, kind, subs: (c.subs || []).slice() }));
+    const map = new Map();
+    (this.state.categories || []).forEach(c => {
+      if (norm(c) !== kind) return;
+      const cur = map.get(c.name);
+      if (!cur) map.set(c.name, { name: c.name, kind, subs: (c.subs || []).slice() });
+      else (c.subs || []).forEach(s => { if (!cur.subs.includes(s)) cur.subs.push(s); });
+    });
+    return Array.from(map.values());
+  },
+  /* 待办账单方向兜底：云端没有 kind 列（老库）时按大类推断，避免收入待办被当成支出 */
+  normalizeBillKinds() {
+    (this.state.bills || []).forEach(b => {
+      if (!b || b.kind === 'income' || b.kind === 'expense') return;
+      b.kind = this.catKindOf(b.cat);
+    });
   },
   recsOf(ledgerId) { return this.state.records.filter(r => r.ledger_id === ledgerId); },
   budgetOf(ledgerId, category, sub) {
