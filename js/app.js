@@ -4142,7 +4142,7 @@ const App = {
         </div>
         <span class="review-save-state" id="review-save-state">${review ? '已保存' : '未填写'}</span>
       </div>
-      ${Store.reviewsMissing ? '<div class="review-missing">云端尚未创建 stats_reviews 表，复盘暂时只保存在本浏览器。请在 Supabase 执行建表 SQL 后刷新。</div>' : ''}
+      ${Store.reviewsMissing ? '<div class="review-missing">云端暂时无法保存复盘，内容已先保存在本浏览器，网络或表权限恢复后会自动补传。</div>' : ''}
       <div class="review-board-body">
         <div class="review-editor-wrap">
           ${this._reviewToolbarHTML()}

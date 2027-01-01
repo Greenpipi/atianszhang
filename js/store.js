@@ -340,14 +340,15 @@ const Store = {
   _accountsLocalWrite(rows) {
     try { localStorage.setItem(this._accountLocalKey(), JSON.stringify(rows || [])); } catch (e) { /* 配额忽略 */ }
   },
+  _visibleAccounts(rows) { return (rows || []).filter(r => r.type !== '__review__'); },
   async listAccounts() {
     if (this.mode === 'supabase' && this.user) {
       try {
-        const rows = await this._listPaged('account_snapshots');
+        const rows = this._visibleAccounts(await this._listPaged('account_snapshots'));
         // 云端还没补 meta 列时，列表行不会带该字段；记下来让页面提示补列
         if (rows.length && rows.every(r => !('meta' in r))) this._noCols.add('account_snapshots.meta');
         this.accountsMissing = false;
-        const local = this._accountsLocalRead();
+        const local = this._visibleAccounts(this._accountsLocalRead());
         if (local.length) {
           // 建表前暂存在本机的数据：建好表后补传云端，避免用户重录
           let migrated = true;
@@ -359,16 +360,16 @@ const Store = {
           }
           if (migrated) this._accountsLocalWrite([]);
           this._noteWrite();
-          return await this._listPaged('account_snapshots');
+          return this._visibleAccounts(await this._listPaged('account_snapshots'));
         }
         return rows;
       } catch (e) {
-        if (this._isTableErr(e)) { this.accountsMissing = true; return this._accountsLocalRead(); }
+        if (this._isTableErr(e)) { this.accountsMissing = true; return this._visibleAccounts(this._accountsLocalRead()); }
         throw new Error(this._dbErr(e));
       }
     }
     this.accountsMissing = false;
-    return this._accountsLocalRead();
+    return this._visibleAccounts(this._accountsLocalRead());
   },
   async saveAccount(row) {
     const clean = {
@@ -437,8 +438,11 @@ const Store = {
     this._accountsLocalWrite(this._accountsLocalRead().filter(x => x.id !== id));
   },
 
-  /* ---------- 统计复盘白板 ---------- */
+  /* ---------- 统计复盘白板 ----------
+     stats_reviews 暂不可见时，自动改存到 account_snapshots 的隐藏行（type=__review__），
+     不再阻塞使用；stats_reviews 可用后优先读新表，并合并隐藏行里的旧复盘。 */
   reviewsMissing: false,
+  reviewsFallback: false,
   _reviewLocalKey() { return 'fin_reviews_' + (this.user ? this.user.email : 'anon'); },
   _reviewsLocalRead() {
     try { return JSON.parse(localStorage.getItem(this._reviewLocalKey()) || '[]'); }
@@ -447,32 +451,101 @@ const Store = {
   _reviewsLocalWrite(rows) {
     try { localStorage.setItem(this._reviewLocalKey(), JSON.stringify(rows || [])); } catch (e) { /* 配额忽略 */ }
   },
+  _reviewKey(r) { return (r.period_type || 'month') + '::' + (r.period || ''); },
+  _reviewFromAccountRow(row) {
+    const meta = row.meta || {};
+    let period_type = meta.period_type, period = meta.period;
+    if (!period_type || !period) {
+      const parts = String(row.name || '').split(':');
+      if (parts[0] === '__review__') { period_type = period_type || parts[1]; period = period || parts[2]; }
+    }
+    return {
+      id: row.id,
+      period_type: period_type || 'month',
+      period: period || '',
+      content: meta.content || '',
+      highlights: meta.highlights || {},
+      updated_at: meta.updated_at || row.created_at
+    };
+  },
+  async _listReviewFallback() {
+    const { data, error } = await this.sb.from('account_snapshots').select('*').eq('type', '__review__');
+    if (error) throw error;
+    return (data || []).map(r => this._reviewFromAccountRow(r));
+  },
+  async _saveReviewFallback(clean) {
+    const name = '__review__:' + clean.period_type + ':' + clean.period;
+    const meta = {
+      period_type: clean.period_type, period: clean.period, content: clean.content,
+      highlights: clean.highlights, updated_at: clean.updated_at
+    };
+    const { data: exist, error: selErr } = await this.sb.from('account_snapshots').select('id')
+      .eq('type', '__review__').eq('name', name).limit(1);
+    if (selErr) throw selErr;
+    if (exist && exist.length) {
+      const { data, error } = await this.sb.from('account_snapshots').update({ meta }).eq('id', exist[0].id).select().single();
+      if (error) throw error;
+      return this._reviewFromAccountRow(data);
+    }
+    const { data, error } = await this.sb.from('account_snapshots').insert({
+      user_id: this.user.id, name, type: '__review__', balances: {}, sort: 9999, meta
+    }).select().single();
+    if (error) throw error;
+    return this._reviewFromAccountRow(data);
+  },
   async listReviews() {
     if (this.mode === 'supabase' && this.user) {
+      let primary = null, fallback = [], fallbackOk = false;
       try {
-        const rows = await this._listPaged('stats_reviews');
-        this.reviewsMissing = false;
-        const local = this._reviewsLocalRead();
-        if (local.length) {
-          let ok = true;
-          for (const r of local) {
-            try {
-              const { id, user_id, ...rest } = r;
-              const { data: exist } = await this.sb.from('stats_reviews').select('id')
-                .eq('period_type', rest.period_type).eq('period', rest.period).maybeSingle();
-              if (exist) await this.sb.from('stats_reviews').update(rest).eq('id', exist.id);
-              else await this.sb.from('stats_reviews').insert({ ...rest, user_id: this.user.id });
-            } catch (e) { ok = false; break; }
-          }
-          if (ok) this._reviewsLocalWrite([]);
-          this._noteWrite();
-          return await this._listPaged('stats_reviews');
-        }
-        return rows;
+        primary = await this._listPaged('stats_reviews');
+        this.reviewsFallback = false;
       } catch (e) {
-        if (this._isTableErr(e)) { this.reviewsMissing = true; return this._reviewsLocalRead(); }
-        throw new Error(this._dbErr(e));
+        if (!this._isTableErr(e)) throw new Error(this._dbErr(e));
       }
+      try { fallback = await this._listReviewFallback(); fallbackOk = true; }
+      catch (e) { fallbackOk = false; }
+
+      if (primary) {
+        this.reviewsMissing = false;
+        const byKey = new Map(primary.map(r => [this._reviewKey(r), r]));
+        // 合并隐藏行里的旧复盘，避免换存储后数据像丢了
+        if (fallbackOk) for (const r of fallback) {
+          if (!byKey.has(this._reviewKey(r))) byKey.set(this._reviewKey(r), r);
+        }
+        const local = this._reviewsLocalRead();
+        let migrated = true;
+        for (const r of local) {
+          try {
+            const { id, user_id, ...rest } = r;
+            const { data: exist } = await this.sb.from('stats_reviews').select('id')
+              .eq('period_type', rest.period_type).eq('period', rest.period).maybeSingle();
+            if (exist) await this.sb.from('stats_reviews').update(rest).eq('id', exist.id);
+            else await this.sb.from('stats_reviews').insert({ ...rest, user_id: this.user.id });
+            byKey.set(this._reviewKey(r), r);
+          } catch (e) { migrated = false; }
+        }
+        if (local.length && migrated) this._reviewsLocalWrite([]);
+        if (local.length) this._noteWrite();
+        return Array.from(byKey.values());
+      }
+
+      if (fallbackOk) {
+        this.reviewsFallback = true;
+        this.reviewsMissing = false;
+        const byKey = new Map(fallback.map(r => [this._reviewKey(r), r]));
+        const local = this._reviewsLocalRead();
+        let migrated = true;
+        for (const r of local) {
+          try { await this._saveReviewFallback(r); byKey.set(this._reviewKey(r), r); }
+          catch (e) { migrated = false; break; }
+        }
+        if (local.length && migrated) this._reviewsLocalWrite([]);
+        if (local.length) this._noteWrite();
+        return Array.from(byKey.values());
+      }
+
+      this.reviewsMissing = true;
+      return this._reviewsLocalRead();
     }
     this.reviewsMissing = false;
     return this._reviewsLocalRead();
@@ -485,24 +558,35 @@ const Store = {
       highlights: row.highlights || {},
       updated_at: new Date().toISOString()
     };
-    if (this.mode === 'supabase' && this.user && !this.reviewsMissing) {
-      try {
-        const { data: exist, error: selErr } = await this.sb.from('stats_reviews').select('id')
-          .eq('period_type', clean.period_type).eq('period', clean.period).maybeSingle();
-        if (selErr) throw selErr;
-        if (exist) {
-          const { error } = await this.sb.from('stats_reviews').update(clean).eq('id', exist.id);
+    if (this.mode === 'supabase' && this.user) {
+      if (!this.reviewsFallback) {
+        try {
+          const { data: exist, error: selErr } = await this.sb.from('stats_reviews').select('id')
+            .eq('period_type', clean.period_type).eq('period', clean.period).maybeSingle();
+          if (selErr) throw selErr;
+          if (exist) {
+            const { error } = await this.sb.from('stats_reviews').update(clean).eq('id', exist.id);
+            if (error) throw error;
+            this._noteWrite();
+            return { ...clean, id: exist.id };
+          }
+          const { data, error } = await this.sb.from('stats_reviews')
+            .insert({ ...clean, user_id: this.user.id }).select().single();
           if (error) throw error;
           this._noteWrite();
-          return { ...clean, id: exist.id };
+          return data;
+        } catch (e) {
+          if (!this._isTableErr(e) && !this._isColErr(e)) throw new Error(this._dbErr(e));
+          this.reviewsFallback = true;
         }
-        const { data, error } = await this.sb.from('stats_reviews')
-          .insert({ ...clean, user_id: this.user.id }).select().single();
-        if (error) throw error;
+      }
+      try {
+        const saved = await this._saveReviewFallback(clean);
+        this.reviewsMissing = false;
         this._noteWrite();
-        return data;
+        return saved;
       } catch (e) {
-        if (!this._isTableErr(e)) throw new Error(this._dbErr(e));
+        if (!this._isTableErr(e) && !this._isColErr(e)) throw new Error(this._dbErr(e));
         this.reviewsMissing = true;
       }
     }
