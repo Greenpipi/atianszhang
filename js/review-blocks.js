@@ -1,7 +1,9 @@
 /* ============ Notion 式 Block 编辑器（复盘白板专用） ============
  * 数据结构：
  *   { id, title, blocks: [{ id, type, level?, content, checked? }] }
- *   type: text | heading(level 1-3) | todo | quote | tag | bullet | number
+ *   type: text | heading(level 1-3) | todo | quote | tag | bullet | number | image | column
+ *   image:  { id, type:'image', content: publicUrl }        —— 只存 URL，不存 base64
+ *   column: { id, type:'column', columns: [{ blocks: [...] }, { blocks: [...] }] }
  * 纯 JSON 存储，content 里只保留行内格式（加粗/斜体/下划线/删除线/字号/颜色/高亮/支出 chip）。
  * 不依赖任何第三方富文本库，交互（Enter 拆块、/ 菜单、把手拖拽）全部自实现。 */
 const ReviewBlocks = (function () {
@@ -17,21 +19,33 @@ const ReviewBlocks = (function () {
     { key: 'quote', label: '引用', icon: '❝' },
     { key: 'tag', label: '标签', icon: '#' },
     { key: 'bullet', label: '无序列表', icon: '•' },
-    { key: 'number', label: '有序列表', icon: '1.' }
+    { key: 'number', label: '有序列表', icon: '1.' },
+    { key: 'image', label: '图片', icon: '▣' },
+    { key: 'col2', label: '双栏', icon: '▥' }
   ];
   const COLORS = ['#37342D', '#8A6230', '#B08D57', '#C0553B', '#5C7050', '#3E6B8A', '#7A6E8A', '#8C8C8C'];
   const SIZES = [12, 13, 14, 15, 16, 18, 20];
+  const IMAGE_TYPES = ['image/png', 'image/jpeg', 'image/jpg', 'image/gif', 'image/webp', 'image/avif'];
 
   /* ---------- 数据层 ---------- */
   function newBlock(type, content, extra) {
     const b = { id: UID(), type: type || 'text', content: content || '' };
     if (type === 'heading') b.level = (extra && extra.level) || 1;
     if (type === 'todo') b.checked = !!(extra && extra.checked);
+    if (type === 'column') { b.columns = [{ blocks: [newBlock('text')] }, { blocks: [newBlock('text')] }]; delete b.content; }
     return b;
   }
   function normBlock(raw) {
     if (!raw || typeof raw !== 'object') return null;
-    const type = ['text', 'heading', 'todo', 'quote', 'tag', 'bullet', 'number'].includes(raw.type) ? raw.type : 'text';
+    const type = ['text', 'heading', 'todo', 'quote', 'tag', 'bullet', 'number', 'image', 'column'].includes(raw.type) ? raw.type : 'text';
+    if (type === 'column') {
+      const cols = (Array.isArray(raw.columns) ? raw.columns : []).slice(0, 2).map(c => ({
+        blocks: ((c && Array.isArray(c.blocks)) ? c.blocks : []).map(normBlock).filter(Boolean)
+      }));
+      while (cols.length < 2) cols.push({ blocks: [newBlock('text')] });
+      cols.forEach(c => { if (!c.blocks.length) c.blocks.push(newBlock('text')); });
+      return { id: raw.id || UID(), type: 'column', columns: cols };
+    }
     const b = { id: raw.id || UID(), type, content: typeof raw.content === 'string' ? raw.content : '' };
     if (type === 'heading') b.level = Math.min(3, Math.max(1, Number(raw.level) || 1));
     if (type === 'todo') b.checked = !!raw.checked;
@@ -106,19 +120,55 @@ const ReviewBlocks = (function () {
   function chipHTML(text) {
     return '<span class="nb-tag-chip"><span class="nb-tag-txt">' + escText(text) + '</span><button type="button" class="nb-tag-x" data-nb-tagdel="1" title="移除">×</button></span>';
   }
+  function escAttr(s) { return escText(s).replace(/'/g, '&#39;'); }
+  function handleEl() {
+    const handle = document.createElement('button');
+    handle.type = 'button';
+    handle.className = 'nb-handle';
+    handle.dataset.nbHandle = '1';
+    handle.title = '拖拽排序 / 更多（拖到相邻块左右两侧可并排）';
+    handle.textContent = '⋮⋮';
+    return handle;
+  }
   function buildBlock(b) {
     const d = document.createElement('div');
     d.className = 'nb-block';
     d.dataset.id = b.id;
     d.dataset.type = b.type;
     if (b.type === 'heading') d.dataset.level = String(b.level || 1);
-    const handle = document.createElement('button');
-    handle.type = 'button';
-    handle.className = 'nb-handle';
-    handle.dataset.nbHandle = '1';
-    handle.title = '拖拽排序 / 更多';
-    handle.textContent = '⋮⋮';
-    d.appendChild(handle);
+    d.appendChild(handleEl());
+
+    /* 图片块：只存 URL，渲染圆角缩略图，点击放大 */
+    if (b.type === 'image') {
+      const fig = document.createElement('figure');
+      fig.className = 'nb-img';
+      fig.dataset.nbImg = '1';
+      if (b.content) {
+        d.dataset.src = b.content;
+        fig.innerHTML = '<img src="' + escAttr(b.content) + '" alt="复盘图片" loading="lazy">';
+      } else {
+        fig.innerHTML = '<div class="nb-img-ph">上传中…</div>';
+      }
+      d.appendChild(fig);
+      return d;
+    }
+
+    /* 双栏容器：内部再放块 */
+    if (b.type === 'column') {
+      const cells = document.createElement('div');
+      cells.className = 'nb-col-cells';
+      const cols = Array.isArray(b.columns) && b.columns.length ? b.columns : [{ blocks: [] }, { blocks: [] }];
+      cols.forEach((col, i) => {
+        const cell = document.createElement('div');
+        cell.className = 'nb-col-cell';
+        cell.dataset.nbCell = String(i);
+        (col.blocks || []).forEach(cb => cell.appendChild(buildBlock(cb)));
+        if (!cell.children.length) cell.appendChild(buildBlock(newBlock('text')));
+        cells.appendChild(cell);
+      });
+      d.appendChild(cells);
+      return d;
+    }
 
     if (b.type === 'todo') {
       const c = document.createElement('button');
@@ -175,6 +225,10 @@ const ReviewBlocks = (function () {
     const drop = document.createElement('div');
     drop.className = 'nb-drop';
     document.body.appendChild(drop);
+    /* 拖成双栏时的竖向指示线 */
+    const dropX = document.createElement('div');
+    dropX.className = 'nb-drop nb-drop-v';
+    document.body.appendChild(dropX);
 
     let menuState = null;   // { mode:'slash'|'block', block, query, active, options }
 
@@ -182,47 +236,64 @@ const ReviewBlocks = (function () {
       updateNumbers();
       dirtyCb(getModel());
     }
+    /* 递归读取：支持 column 内部再放块 */
+    function readBlocks(container) {
+      return [...container.children].filter(el => el.classList.contains('nb-block')).map(readBlock).filter(Boolean);
+    }
+    function readBlock(el) {
+      const id = el.dataset.id;
+      const type = el.dataset.type;
+      if (type === 'column') {
+        const cells = [...el.querySelectorAll(':scope > .nb-col-cells > .nb-col-cell')];
+        return { id, type: 'column', columns: cells.map(cell => ({ blocks: readBlocks(cell) })) };
+      }
+      if (type === 'image') {
+        return { id, type: 'image', content: el.dataset.src || '' };
+      }
+      if (type === 'tag') {
+        return { id, type: 'tag', content: [...el.querySelectorAll('.nb-tag-chip')].map(c => c.querySelector('.nb-tag-txt').textContent).join(',') };
+      }
+      const body = el.querySelector(':scope > [data-nb-body]');
+      const b = { id, type, content: sanitize(body ? body.innerHTML : '').replace(/^<br\s*\/?>$/i, '') };
+      if (type === 'heading') b.level = Number(el.dataset.level) || 1;
+      if (type === 'todo') b.checked = !!el.querySelector(':scope > .nb-check.on');
+      if (b.content === '<br>') b.content = '';
+      return b;
+    }
     function getModel() {
-      const blocks = [...blocksBox.children].filter(el => el.classList.contains('nb-block')).map(el => {
-        const id = el.dataset.id;
-        const type = el.dataset.type;
-        const base = model.blocks.find(b => b.id === id) || { id, type };
-        if (type === 'tag') {
-          const b2 = { id, type: 'tag', content: [...el.querySelectorAll('.nb-tag-chip')].map(c => c.querySelector('.nb-tag-txt').textContent).join(',') };
-          return b2;
-        }
-        const body = el.querySelector('[data-nb-body]');
-        const b = { id, type, content: sanitize(body ? body.innerHTML : '').replace(/^<br\s*\/?>$/i, '') };
-        if (type === 'heading') b.level = Number(el.dataset.level) || (base.level || 1);
-        if (type === 'todo') b.checked = !!el.querySelector('.nb-check.on');
-        if (b.content === '<br>') b.content = '';
-        return b;
-      });
-      return { id: model.id, title: (titleEl.textContent || '').trim(), blocks };
+      return { id: model.id, title: (titleEl.textContent || '').trim(), blocks: readBlocks(blocksBox) };
     }
     function syncModel() { model = getModel(); }
 
     function render() {
       blocksBox.innerHTML = '';
-      model.blocks.forEach(b => blocksBox.appendChild(createSorted(b)));
+      model.blocks.forEach(b => blocksBox.appendChild(buildBlock(b)));
       if (!blocksBox.children.length) blocksBox.appendChild(buildBlock(newBlock('text')));
       updateNumbers();
       updateTitleEmpty();
     }
-    /* 保持 model 顺序：buildBlock 以 model 为准，渲染时同步 id */
-    function createSorted(b) { return buildBlock(b); }
 
+    /* 递归刷新：有序列表编号、空块占位、待办完成态 */
     function updateNumbers() {
+      refreshContainer(blocksBox);
+    }
+    function refreshContainer(container) {
       let n = 0;
-      [...blocksBox.children].forEach(el => {
-        if (el.dataset.type === 'number') { n += 1; el.dataset.num = String(n); }
+      [...container.children].forEach(el => {
+        if (!el.classList || !el.classList.contains('nb-block')) return;
+        const type = el.dataset.type;
+        if (type === 'number') { n += 1; el.dataset.num = String(n); }
         else n = 0;
-        const body = el.querySelector('[data-nb-body]');
+        if (type === 'column') {
+          [...el.querySelectorAll(':scope > .nb-col-cells > .nb-col-cell')].forEach(refreshContainer);
+          return;
+        }
+        const body = el.querySelector(':scope > [data-nb-body]');
         if (!body) return;
         const empty = !(body.textContent || '').replace(/\u200b/g, '').trim();
         body.classList.toggle('is-empty', empty);
-        if (empty) body.dataset.ph = el.dataset.type === 'text' ? '输入内容，或按 / 打开块菜单' : '';
-        const check = el.querySelector('.nb-check');
+        if (empty) body.dataset.ph = type === 'text' ? '输入内容，或按 / 打开块菜单' : '';
+        const check = el.querySelector(':scope > .nb-check');
         if (check) el.classList.toggle('is-done', check.classList.contains('on'));
       });
     }
@@ -234,7 +305,7 @@ const ReviewBlocks = (function () {
       const el = node && (node.nodeType === 1 ? node : node.parentElement);
       return el && el.closest ? el.closest('.nb-block') : null;
     }
-    function bodyOf(el) { return el ? el.querySelector('[data-nb-body]') : null; }
+    function bodyOf(el) { return el ? el.querySelector(':scope > [data-nb-body]') : null; }
     function placeCaret(el, atEnd) {
       if (!el) return;
       const r = document.createRange();
@@ -274,6 +345,145 @@ const ReviewBlocks = (function () {
       pre.setEnd(range.startContainer, range.startOffset);
       return pre.toString().length;
     }
+
+    /* ---------- 图片：粘贴 / 拖拽 / 选择文件 ---------- */
+    const uploadImage = options.uploadImage || null;
+    const failImage = err => {
+      if (options.onError) options.onError(err);
+      else console.warn('图片插入失败', err);
+    };
+    function filesFrom(dt) {
+      const out = [];
+      if (!dt) return out;
+      const take = f => { if (f && (/^image\//i.test(f.type) || IMAGE_TYPES.includes(f.type))) out.push(f); };
+      if (dt.files && dt.files.length) [...dt.files].forEach(take);
+      if (!out.length && dt.items && dt.items.length) {
+        [...dt.items].forEach(it => { if (it.kind === 'file') take(it.getAsFile()); });
+      }
+      return out;
+    }
+    /* 依次插入图片块：先占位，上传成功后换成 URL */
+    async function insertImages(files, anchorEl) {
+      if (!files.length) return;
+      if (!uploadImage) return failImage(new Error('当前不支持上传图片'));
+      let anchor = anchorEl && anchorEl.isConnected ? anchorEl : null;
+      for (const file of files) {
+        const el = buildBlock({ id: UID(), type: 'image', content: '' });
+        el.classList.add('is-loading');
+        if (anchor) anchor.after(el); else blocksBox.appendChild(el);
+        anchor = el;
+        try {
+          const url = await uploadImage(file);
+          if (!url) throw new Error('上传失败');
+          el.dataset.src = url;
+          el.classList.remove('is-loading');
+          const fig = el.querySelector('.nb-img');
+          if (fig) fig.innerHTML = '<img src="' + escAttr(url) + '" alt="复盘图片" loading="lazy">';
+        } catch (err) {
+          el.remove();
+          failImage(err);
+        }
+        updateNumbers();
+        syncModel();
+        dirtyCb(getModel());
+      }
+    }
+    /* 斜杠菜单选「图片」：弹系统文件选择，选完替换该块 */
+    function pickImage(blockEl) {
+      if (!uploadImage) return failImage(new Error('当前不支持上传图片'));
+      const input = document.createElement('input');
+      input.type = 'file';
+      input.accept = 'image/*';
+      input.multiple = true;
+      input.style.display = 'none';
+      document.body.appendChild(input);
+      input.onchange = async () => {
+        const files = input.files ? [...input.files] : [];
+        input.remove();
+        if (!files.length) return;
+        const placeholder = document.createElement('div');
+        placeholder.className = 'nb-block is-loading';
+        placeholder.dataset.id = UID();
+        placeholder.dataset.type = 'image';
+        placeholder.innerHTML = '<figure class="nb-img"><div class="nb-img-ph">上传中…</div></figure>';
+        blockEl.replaceWith(placeholder);
+        const first = await uploadImage(files[0]).catch(err => { failImage(err); return null; });
+        placeholder.remove();
+        if (!first) return;
+        const imgEl = buildBlock({ id: placeholder.dataset.id, type: 'image', content: first });
+        placeholder.after(imgEl);
+        for (let i = 1; i < files.length; i++) await insertImages([files[i]], imgEl);
+        updateNumbers();
+        syncModel();
+        dirtyCb(getModel());
+      };
+      input.click();
+    }
+
+    /* ---------- 双栏容器 ---------- */
+    function makeColumnEl() {
+      const col = document.createElement('div');
+      col.className = 'nb-block';
+      col.dataset.type = 'column';
+      col.dataset.id = UID();
+      col.appendChild(handleEl());
+      const cells = document.createElement('div');
+      cells.className = 'nb-col-cells';
+      [0, 1].forEach(i => {
+        const cell = document.createElement('div');
+        cell.className = 'nb-col-cell';
+        cell.dataset.nbCell = String(i);
+        cells.appendChild(cell);
+      });
+      col.appendChild(cells);
+      return col;
+    }
+    /* 把 blockEl 变成双栏：原块进左栏，右栏给一个空正文 */
+    function wrapInColumn(blockEl) {
+      if (blockEl.dataset.type === 'column') return blockEl;
+      const col = makeColumnEl();
+      blockEl.replaceWith(col);
+      const cells = [...col.querySelectorAll(':scope > .nb-col-cells > .nb-col-cell')];
+      cells[0].appendChild(blockEl);
+      const right = buildBlock(newBlock('text'));
+      cells[1].appendChild(right);
+      updateNumbers();
+      syncModel();
+      dirtyCb(getModel());
+      focusBlock(right, false);
+      return col;
+    }
+    /* 两个块并排：side=left 表示 dragged 在左侧 */
+    function pairBlocks(target, dragged, side) {
+      if (!target || !dragged || target === dragged) return;
+      if (target.dataset.type === 'column' || dragged.dataset.type === 'column') return;
+      if (target.contains(dragged) || dragged.contains(target)) return;
+      const col = makeColumnEl();
+      target.replaceWith(col);
+      const cells = [...col.querySelectorAll(':scope > .nb-col-cells > .nb-col-cell')];
+      const left = side === 'left' ? dragged : target;
+      const right = side === 'left' ? target : dragged;
+      cells[0].appendChild(left);
+      cells[1].appendChild(right);
+      updateNumbers();
+      syncModel();
+      dirtyCb(getModel());
+    }
+
+    /* ---------- 图片放大预览 ---------- */
+    const lightbox = document.createElement('div');
+    lightbox.className = 'nb-lightbox';
+    lightbox.innerHTML = '<button type="button" class="nb-lb-close" title="关闭">×</button><img alt="预览">';
+    document.body.appendChild(lightbox);
+    function openLightbox(src) {
+      const img = lightbox.querySelector('img');
+      img.src = src;
+      lightbox.classList.add('show');
+    }
+    function closeLightbox() { lightbox.classList.remove('show'); }
+    lightbox.addEventListener('click', e => {
+      if (e.target === lightbox || e.target.closest('.nb-lb-close') || e.target.tagName === 'IMG') closeLightbox();
+    });
 
     /* ---------- 菜单 ---------- */
     function menuHTML() {
@@ -316,6 +526,16 @@ const ReviewBlocks = (function () {
       menu.classList.remove('show');
     }
 
+    /* 菜单选中的类型（含图片、双栏这类「动作型」类型） */
+    function applyMenuKey(blockEl, key) {
+      if (!blockEl) return;
+      const body = bodyOf(blockEl);
+      if (body && (body.textContent || '').trim().charAt(0) === '/') body.innerHTML = '<br>';
+      if (key === 'col2') { wrapInColumn(blockEl); return; }
+      if (key === 'image') { pickImage(blockEl); return; }
+      applyTypeKey(blockEl, key);
+    }
+
     /* 类型 key → 块属性（保持 block 元素与其 id 不变，只换类型与内部结构） */
     function applyTypeKey(blockEl, key) {
       const target = blockEl;
@@ -352,6 +572,20 @@ const ReviewBlocks = (function () {
         body.dataset.nbBody = '1';
         body.innerHTML = plain ? escText(plain) : '<br>';
         if (wrap) wrap.replaceWith(body); else target.appendChild(body);
+      }
+      /* 图片块转成其它类型：拆掉图，换回可编辑正文 */
+      const wasImage = cur === 'image';
+      if (wasImage) {
+        const fig = target.querySelector(':scope > .nb-img');
+        if (fig) fig.remove();
+        delete target.dataset.src;
+        const body = document.createElement('div');
+        body.className = 'nb-body';
+        body.contentEditable = 'true';
+        body.spellcheck = false;
+        body.dataset.nbBody = '1';
+        body.innerHTML = '<br>';
+        target.appendChild(body);
       }
 
       if (key === 'h1' || key === 'h2' || key === 'h3') {
@@ -476,11 +710,53 @@ const ReviewBlocks = (function () {
 
     /* ---------- 事件：块容器（委托） ---------- */
     blocksBox.addEventListener('paste', e => {
+      const dt = e.clipboardData || window.clipboardData;
+      if (!dt) return;
+      /* 剪贴板里有图片：上传后插入图片块（优先级高于文本） */
+      const files = filesFrom(dt);
+      if (files.length) {
+        e.preventDefault();
+        const body = e.target.closest && e.target.closest('[data-nb-body]');
+        const anchor = body ? body.closest('.nb-block') : null;
+        insertImages(files, anchor);
+        return;
+      }
       const body = e.target.closest && e.target.closest('[data-nb-body]');
       if (!body) return;
       e.preventDefault();
-      const text = (e.clipboardData || window.clipboardData).getData('text/plain');
+      const text = dt.getData('text/plain');
       document.execCommand('insertText', false, text.replace(/\r/g, ''));
+    });
+
+    /* 拖拽图片文件进编辑区 */
+    const setDragHint = on => host.classList.toggle('is-dropzone', !!on);
+    host.addEventListener('dragover', e => {
+      if (!filesFrom(e.dataTransfer).length) return;
+      e.preventDefault();
+      e.dataTransfer.dropEffect = 'copy';
+      setDragHint(true);
+    });
+    host.addEventListener('dragleave', () => setDragHint(false));
+    host.addEventListener('drop', e => {
+      const files = filesFrom(e.dataTransfer);
+      if (!files.length) return;
+      e.preventDefault();
+      setDragHint(false);
+      const body = e.target.closest && e.target.closest('[data-nb-body]');
+      const anchor = body ? body.closest('.nb-block') : null;
+      insertImages(files, anchor);
+    });
+
+    /* 图片点击放大 */
+    blocksBox.addEventListener('click', e => {
+      const fig = e.target.closest('[data-nb-img]');
+      if (!fig) return;
+      const img = fig.querySelector('img');
+      const src = img && (img.currentSrc || img.src);
+      if (src) openLightbox(src);
+    });
+    document.addEventListener('keydown', e => {
+      if (e.key === 'Escape' && lightbox.classList.contains('show')) closeLightbox();
     });
 
     blocksBox.addEventListener('input', e => {
@@ -514,7 +790,13 @@ const ReviewBlocks = (function () {
         if (e.key === 'Enter') {
           e.preventDefault();
           const pick = list[menuState.active];
-          if (pick) { applyTypeKey(blockEl, pick.key); closeMenu(); focusBlock(blockEl.closest('.nb-block') || blockEl, true); }
+          if (pick) {
+            const target = menuState.block || blockEl;
+            closeMenu();
+            applyMenuKey(target, pick.key);
+            if (!target.isConnected) return;
+            focusBlock(target, true);
+          }
           return;
         }
         if (e.key === 'Escape') { e.preventDefault(); closeMenu(); return; }
@@ -565,16 +847,16 @@ const ReviewBlocks = (function () {
         if (!(body.textContent || '').replace(/\u200b/g, '').trim()) {
           blockEl.remove();
         } else {
-          const prevBody = prev.querySelector('[data-nb-body]');
+          const prevBody = bodyOf(prev);
           if (prevBody) {
             const html = body.innerHTML.replace(/^<br\s*\/?>$/i, '');
             prevBody.innerHTML = (prevBody.innerHTML || '').replace(/<br\s*\/?>$/i, '') + html;
             blockEl.remove();
           }
         }
-        if (!blocksBox.children.length) blocksBox.appendChild(buildBlock(newBlock('text')));
-        const target = prev.querySelector('[data-nb-body]') ? prev : blocksBox.children[0];
-        focusBlock(target, true);
+        const container = prev.parentElement || blocksBox;
+        if (!container.children.length) container.appendChild(buildBlock(newBlock('text')));
+        focusBlock(bodyOf(prev) ? prev : container.children[0], true);
         updateNumbers();
         syncModel();
         dirtyCb(getModel());
@@ -645,13 +927,39 @@ const ReviewBlocks = (function () {
       if (!handle) return;
       e.preventDefault();
       const blockEl = handle.closest('.nb-block');
+      const container = blockEl.parentElement;
+      const startX = e.clientX;
       const startY = e.clientY;
-      dragState = { blockEl, startY, moved: false, target: null };
+      dragState = { blockEl, container, startX, startY, moved: false, target: null, col: null, side: '' };
       const move = ev => {
         if (!dragState) return;
-        if (!dragState.moved && Math.abs(ev.clientY - dragState.startY) < 4) return;
+        if (!dragState.moved && Math.abs(ev.clientY - startY) < 4 && Math.abs(ev.clientX - startX) < 4) return;
         dragState.moved = true;
-        const kids = [...blocksBox.children].filter(k => k.classList.contains('nb-block'));
+        blockEl.classList.add('dragging');
+        /* 先看是否拖到某个块的左/右三分之一：落成双栏 */
+        const over = document.elementFromPoint(ev.clientX, ev.clientY);
+        let colTarget = over && over.closest ? over.closest('.nb-block') : null;
+        if (colTarget && (colTarget === blockEl || colTarget.contains(blockEl) || blockEl.contains(colTarget))) colTarget = null;
+        if (colTarget && colTarget.dataset.type === 'column') colTarget = null;
+        if (colTarget) {
+          const r = colTarget.getBoundingClientRect();
+          const rel = (ev.clientX - r.left) / Math.max(1, r.width);
+          if (rel < 0.35 || rel > 0.65) {
+            dragState.col = colTarget;
+            dragState.side = rel < 0.35 ? 'left' : 'right';
+            dragState.target = null;
+            dropX.style.top = r.top + 'px';
+            dropX.style.left = (rel < 0.35 ? r.left - 2 : r.right - 2) + 'px';
+            dropX.style.height = r.height + 'px';
+            dropX.classList.add('show');
+            drop.classList.remove('show');
+            return;
+          }
+        }
+        dragState.col = null;
+        dragState.side = '';
+        dropX.classList.remove('show');
+        const kids = [...container.children].filter(k => k.classList.contains('nb-block'));
         let idx = kids.length;
         for (let i = 0; i < kids.length; i++) {
           const r = kids[i].getBoundingClientRect();
@@ -663,25 +971,28 @@ const ReviewBlocks = (function () {
         drop.style.left = ref.left + 'px';
         drop.style.width = ref.width + 'px';
         drop.classList.add('show');
-        blockEl.classList.add('dragging');
       };
       const up = () => {
         document.removeEventListener('pointermove', move);
         document.removeEventListener('pointerup', up);
         drop.classList.remove('show');
+        dropX.classList.remove('show');
         const st = dragState;
         dragState = null;
         if (!st) return;
         st.blockEl.classList.remove('dragging');
-        if (!st.moved || st.target == null) return;
-        const kids = [...blocksBox.children].filter(k => k.classList.contains('nb-block'));
+        if (!st.moved) return;
+        if (st.col && st.side) { pairBlocks(st.col, st.blockEl, st.side); return; }
+        if (st.target == null) return;
+        const kids = [...container.children].filter(k => k.classList.contains('nb-block'));
         const from = kids.indexOf(st.blockEl);
+        if (from < 0) return;
         const arr = kids.slice();
         arr.splice(from, 1);
         let to = st.target > from ? st.target - 1 : st.target;
         to = Math.max(0, Math.min(arr.length, to));
         arr.splice(to, 0, st.blockEl);
-        arr.forEach(k => blocksBox.appendChild(k));
+        arr.forEach(k => container.appendChild(k));
         updateNumbers();
         syncModel();
         dirtyCb(getModel());
@@ -698,13 +1009,11 @@ const ReviewBlocks = (function () {
       const blockEl = menuState && menuState.block;
       if (!blockEl) return;
       if (t) {
-        if (menuState.mode === 'slash') {
-          const body = bodyOf(blockEl);
-          if (body) body.innerHTML = '<br>';
-        }
-        applyTypeKey(blockEl, t.dataset.nbType);
+        const key = t.dataset.nbType;
         closeMenu();
-        focusBlock(blocksBox.querySelector('[data-id="' + blockEl.dataset.id + '"]') || blockEl, true);
+        applyMenuKey(blockEl, key);
+        if (!blockEl.isConnected) return;
+        focusBlock(blockEl, true);
         return;
       }
       if (act) {
@@ -718,18 +1027,20 @@ const ReviewBlocks = (function () {
           syncModel();
           dirtyCb(getModel());
         } else if (kind === 'remove') {
+          const container = blockEl.parentElement || blocksBox;
           const prev = blockEl.previousElementSibling;
           blockEl.remove();
-          if (!blocksBox.children.length) blocksBox.appendChild(buildBlock(newBlock('text')));
+          if (!container.children.length) container.appendChild(buildBlock(newBlock('text')));
           updateNumbers();
           syncModel();
           dirtyCb(getModel());
           if (prev) focusBlock(prev, true);
         } else if (kind === 'up' || kind === 'down') {
+          const container = blockEl.parentElement || blocksBox;
           const sib = kind === 'up' ? blockEl.previousElementSibling : blockEl.nextElementSibling;
           if (sib) {
-            if (kind === 'up') blocksBox.insertBefore(blockEl, sib);
-            else blocksBox.insertBefore(sib, blockEl);
+            if (kind === 'up') container.insertBefore(blockEl, sib);
+            else container.insertBefore(sib, blockEl);
             updateNumbers();
             syncModel();
             dirtyCb(getModel());
@@ -800,12 +1111,12 @@ const ReviewBlocks = (function () {
           body = bodyOf(blockOf(sel.anchorNode));
         }
         if (!body) {
-          const last = blocksBox.querySelector('.nb-block:last-child [data-nb-body]');
+          const last = [...blocksBox.querySelectorAll('[data-nb-body]')].pop();
           body = last || null;
           if (!body) {
             const el = buildBlock(newBlock('text'));
             blocksBox.appendChild(el);
-            body = el.querySelector('[data-nb-body]');
+            body = bodyOf(el);
           }
           placeCaret(body, true);
         } else {
@@ -817,15 +1128,19 @@ const ReviewBlocks = (function () {
         return true;
       },
       focusEnd() {
-        const last = blocksBox.querySelector('.nb-block:last-child');
-        if (last) focusBlock(last, true);
+        const last = [...blocksBox.querySelectorAll('[data-nb-body]')].pop();
+        if (last) placeCaret(last, true);
       },
+      /* 供外部（如粘贴首屏）插入图片文件 */
+      insertImages(files) { return insertImages(files, null); },
       destroy() {
         document.removeEventListener('selectionchange', selHandler);
         document.removeEventListener('click', docClick);
         float.remove();
         menu.remove();
         drop.remove();
+        dropX.remove();
+        lightbox.remove();
       }
     };
   }

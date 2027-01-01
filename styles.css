@@ -3208,6 +3208,8 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .rt-color-bar{position:absolute;left:8px;right:8px;bottom:5px;height:3px;border-radius:2px;background:#8A6230}
 /* ============ Notion 式 Block 编辑器 ============ */
 .nb-editor{position:relative;padding:20px 26px 30px 42px}
+/* 拖入图片时整块编辑器给个提示边框 */
+.nb-editor.is-dropzone{outline:2px dashed #C2A473;outline-offset:-8px;background:#FFFDF8}
 .nb-title{font-size:19px;font-weight:800;line-height:1.45;letter-spacing:-.01em;outline:none;padding:2px 0;margin-bottom:8px}
 .nb-title.is-empty:before{content:attr(data-placeholder);color:#C3B9A9;font-weight:600;pointer-events:none}
 .nb-blocks{min-height:120px}
@@ -3252,6 +3254,32 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .nb-menu-empty{font-size:12px;color:var(--muted);padding:10px}
 .nb-drop{position:fixed;z-index:94;display:none;height:2px;background:var(--primary);border-radius:2px;pointer-events:none}
 .nb-drop.show{display:block}
+/* 拖成双栏时的竖向落点线 */
+.nb-drop-v{width:2px;height:auto}
+/* 图片块：圆角缩略图 + 点击放大 */
+.nb-block[data-type="image"] .nb-img{margin:4px 0 6px;max-width:100%;border-radius:10px;overflow:hidden;background:#FAF7F0;border:1px solid var(--line);cursor:zoom-in;display:block}
+.nb-block[data-type="image"] .nb-img img{display:block;width:100%;height:auto;max-height:420px;object-fit:contain}
+.nb-block[data-type="image"] .nb-img-ph{display:flex;align-items:center;justify-content:center;height:120px;color:var(--muted);font-size:12px;letter-spacing:.04em}
+.nb-block.is-loading .nb-img{cursor:progress;opacity:.7}
+/* 双栏容器 */
+.nb-block[data-type="column"]{display:block;margin:2px 0}
+.nb-col-cells{display:flex;align-items:flex-start;gap:12px;min-width:0}
+.nb-col-cell{flex:1 1 0;min-width:0;display:flex;flex-direction:column;gap:2px;padding:2px 4px;border-radius:8px;border:1px dashed transparent}
+.nb-col-cell:empty:before{content:"拖一个块到这里";display:block;color:#C3B9A9;font-size:12px;padding:6px 2px}
+.nb-block[data-type="column"]:hover .nb-col-cell{border-color:var(--line-soft)}
+.nb-col-cell .nb-block{padding-left:0}
+.nb-col-cell .nb-handle{left:-20px;width:16px}
+.nb-col-cell .nb-block[data-type="image"] .nb-img img{max-height:300px}
+@media (max-width:560px){
+  .nb-col-cells{flex-direction:column}
+  .nb-col-cell{width:100%}
+}
+/* 图片放大预览 */
+.nb-lightbox{position:fixed;inset:0;z-index:200;display:none;align-items:center;justify-content:center;background:rgba(28,26,22,.82);padding:32px}
+.nb-lightbox.show{display:flex}
+.nb-lightbox img{max-width:100%;max-height:100%;border-radius:10px;box-shadow:0 24px 60px rgba(0,0,0,.35)}
+.nb-lb-close{position:absolute;top:18px;right:20px;width:34px;height:34px;border-radius:50%;border:1px solid rgba(255,255,255,.35);background:rgba(255,255,255,.12);color:#fff;font-size:18px;line-height:1;cursor:pointer}
+.nb-lb-close:hover{background:rgba(255,255,255,.22)}
 @media (max-width:900px){
   .nb-editor{padding:16px 16px 24px 38px}
   .nb-handle{opacity:1;color:#D5CCBC}

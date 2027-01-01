@@ -598,6 +598,33 @@ const Store = {
     return next;
   },
 
+  /* 复盘图片上传：Supabase Storage bucket「mindset-images」
+   * 路径固定为 {userId}/{noteId}/{uuid}.{ext}，返回 public URL（数据库里只存 URL，不存 base64）。
+   * 本地模式（无云端）退化为 dataURL，保证演示环境也能插图。 */
+  async uploadReviewImage(file, noteId) {
+    if (!file) throw new Error('没有可上传的图片');
+    const ext = (String(file.name || '').split('.').pop() || 'png').toLowerCase().replace(/[^a-z0-9]/g, '') || 'png';
+    if (this.mode === 'supabase' && this.user && this.sb) {
+      const path = this.user.id + '/' + (noteId || 'misc') + '/' + uid() + '.' + ext;
+      const { error } = await this.sb.storage.from('mindset-images').upload(path, file, {
+        contentType: file.type || 'image/' + ext,
+        upsert: false,
+        cacheControl: '31536000'
+      });
+      if (error) throw new Error('图片上传失败：' + (error.message || '请确认已创建 mindset-images bucket'));
+      const { data } = this.sb.storage.from('mindset-images').getPublicUrl(path);
+      if (!data || !data.publicUrl) throw new Error('获取图片地址失败');
+      return data.publicUrl;
+    }
+    /* 本地演示模式：读成 dataURL 直接内嵌（仅本地库，不上云） */
+    return await new Promise((resolve, reject) => {
+      const r = new FileReader();
+      r.onload = () => resolve(String(r.result || ''));
+      r.onerror = () => reject(new Error('图片读取失败'));
+      r.readAsDataURL(file);
+    });
+  },
+
   /* 批量删除（去重用）：一次删多个 id，100 个一批由调用方控制 */
   async removeMany(table, ids) {
     if (!ids || !ids.length) return 0;

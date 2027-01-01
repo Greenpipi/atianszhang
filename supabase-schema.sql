@@ -248,3 +248,34 @@ begin
   return 'done：10 张表已创建（含 banners、bills、travel_state、account_snapshots、stats_reviews），records.tags 列与 templates/ledgers 等全部所需列已补齐，RLS 已启用。可到 Database > Replication 开启实时同步。';
 end
 $fn$;
+
+-- ============================================================
+-- 复盘图片存储：bucket mindset-images
+-- 路径规则 {userId}/{noteId}/{uuid}.{ext}，数据库只存 public URL。
+-- 在 SQL Editor 执行以下语句即可创建 bucket 与访问策略（幂等）。
+-- ============================================================
+insert into storage.buckets (id, name, public)
+values ('mindset-images', 'mindset-images', true)
+on conflict (id) do update set public = true;
+
+-- 公开读（public bucket 必须，才能用 getPublicUrl 直接访问）
+do $st$
+begin
+  execute $p$ drop policy if exists "mindset images public read" on storage.objects $p$;
+  execute $p$ create policy "mindset images public read" on storage.objects for select
+    using (bucket_id = 'mindset-images') $p$;
+
+  -- 仅本人可写：路径第一段必须是自己的 uid
+  execute $p$ drop policy if exists "mindset images own write" on storage.objects $p$;
+  execute $p$ create policy "mindset images own write" on storage.objects for insert
+    with check (bucket_id = 'mindset-images' and (storage.foldername(name))[1] = auth.uid()::text) $p$;
+
+  execute $p$ drop policy if exists "mindset images own update" on storage.objects $p$;
+  execute $p$ create policy "mindset images own update" on storage.objects for update
+    using (bucket_id = 'mindset-images' and (storage.foldername(name))[1] = auth.uid()::text) $p$;
+
+  execute $p$ drop policy if exists "mindset images own delete" on storage.objects $p$;
+  execute $p$ create policy "mindset images own delete" on storage.objects for delete
+    using (bucket_id = 'mindset-images' and (storage.foldername(name))[1] = auth.uid()::text) $p$;
+end
+$st$;

@@ -4144,7 +4144,7 @@ const App = {
       <div class="review-board-body">
         <div class="review-editor-wrap">
           <div class="review-editor nb-editor" id="review-editor"></div>
-          <div class="review-editor-foot">输入 / 打开块菜单 · 左侧 ⋮⋮ 拖拽排序或更多操作 · 自动保存</div>
+          <div class="review-editor-foot">输入 / 打开块菜单 · 可粘贴或拖入图片 · 左侧 ⋮⋮ 排序/并排 · 自动保存</div>
         </div>
         <aside class="review-evidence">
           <div class="re-head"><span>本期支出素材</span><em>${expenseRecs.length} 笔${sorted.length > shown.length ? ' · 按金额取前 ' + shown.length + ' 笔' : ''}</em></div>
@@ -4205,7 +4205,9 @@ const App = {
     this._reviewEditor = ReviewBlocks.mount(host, {
       model,
       sanitize: html => this._sanitizeReviewHTML(html),
-      onChange: () => this._reviewScheduleSave()
+      onChange: () => this._reviewScheduleSave(),
+      uploadImage: file => Store.uploadReviewImage(file, model.id),
+      onError: err => this.toast((err && err.message) || '图片处理失败', 'err')
     });
 
     const list = el.querySelector('#review-expense-list');
