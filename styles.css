@@ -3261,19 +3261,18 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 /* ---------- 待办账单：收入待办与支出待办的区分 ---------- */
 .badge-income{background:#E3F3E8;color:#2F855A}
 .badge-expense{background:#F3EBDD;color:#8B6B3F}
-/* 卡片：左侧绿色竖条 + 淡绿底，和支出的金棕色一眼分开 */
+/* 卡片：不加竖条/渐变，只用极淡绿底 + 绿色描边区分收入 */
 .bill-list .bill-card.bill-income,
 .bill-row .bill-card.bill-income{
-  border-color:#CFE6D6;
-  background:linear-gradient(90deg,rgba(124,140,114,.10),rgba(124,140,114,0) 46%),#FBFDFA;
-  box-shadow:inset 3px 0 0 #7C8C72;
+  border-color:#D7E7DC;
+  background:#F8FBF8;
 }
 .bill-list .bill-card.bill-income.red{border-color:#EBCFC8;background:#FFF8F8}
 .bill-card.bill-income .bill-name{color:#31543F}
 /* 金额 */
 .bill-amount.income{color:#2F855A}
 .bill-amount.income .sub{color:#5C7B67}
-.bill-amt-input.income{border-color:#CFE6D6;color:#2F855A}
+.bill-amt-input.income{border-color:#D7E7DC;color:#2F855A}
 .bill-amt-input.income:focus{border-color:#2F855A;box-shadow:0 0 0 3px rgba(47,133,90,.12)}
 .amount-income{color:#2F855A}
 /* 按钮：收入待办用绿色「已入账」 */
@@ -3289,3 +3288,20 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .bd-paid.income span{color:#3C5F49}
 /* 首页待办卡 */
 .hp-bill.income .hp-bill-right b{color:#2F855A}
+
+/* ---------- 待办账单：行间距/内边距优化 ---------- */
+/* 桌面：整张清单卡里每行留出更舒服的上下呼吸，收入行做成淡绿圆角块 */
+@media (min-width:761px){
+  #bills-body>.bill-list{padding:10px 18px}
+  .bill-list .bill-card{padding:15px 10px;gap:15px}
+  .bill-list .bill-card.bill-income{border-radius:12px;border-bottom:0}
+  .bill-list .bill-card.bill-income:hover{background:#F1F7F2}
+  .bill-list .bill-card .bill-meta{margin-top:4px;line-height:1.55}
+}
+/* 手机：卡片间距与内边距同步加大，标题与说明行不再挤在一起 */
+@media (max-width:760px){
+  .bill-list{gap:12px}
+  .bill-list .bill-card{padding:14px 15px;gap:13px;border-radius:15px}
+  .bill-name{gap:6px;line-height:1.45}
+  .bill-meta{font-size:11.5px;margin-top:3px;line-height:1.55}
+}
