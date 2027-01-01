@@ -3691,7 +3691,7 @@ const App = {
     const [y, m] = String(ym).split('-').map(Number);
     return y + '年' + m + '月';
   },
-  /* 顶部筛选条：Tab + 账本范围 + 周期（账户盘点 Tab 只保留范围） */
+  /* 顶部筛选条：Tab + 年份切换（账户盘点 Tab 只保留 Tab） */
   _statsFilterHTML(tabs) {
     const st = this.state.stats;
     const nowYear = new Date().getFullYear();
@@ -3705,24 +3705,18 @@ const App = {
     const monthTabs = Array.from({ length: 12 }, (_, i) =>
       `<button type="button" class="stats-ptab${activeMonth === i + 1 ? ' on' : ''}" data-pmonth="${i + 1}">${i + 1}月</button>`).join('');
     return `<div class="card stats-toolbar">
-      <div class="stats-toolbar-top">${tabs}</div>
-      <div class="filter-bar stats-filters">
-        <div class="field"><label>账本范围</label>
-          <select id="st-scope">
-            <option value="ledger" ${st.scope === 'ledger' ? 'selected' : ''}>当前账本</option>
-            <option value="all" ${st.scope === 'all' ? 'selected' : ''}>全部账本</option>
-          </select>
-        </div>
+      <div class="stats-toolbar-head">
+        ${tabs}
+        ${st.tab === 'analysis' ? `<div class="stats-year-nav">
+          <button type="button" data-pynav="-1" title="上一年">‹</button>
+          <b>${year}</b>
+          <button type="button" data-pynav="1" title="下一年" ${canNext ? '' : 'disabled'}>›</button>
+        </div>` : ''}
       </div>
       ${st.tab === 'analysis' ? `<div class="stats-period-row">
         <div class="stats-ptabs">
           <button type="button" class="stats-ptab${st.period === 'year' ? ' on' : ''}" data-pyear-view="1">全年</button>
           ${monthTabs}
-        </div>
-        <div class="stats-year-nav">
-          <button type="button" data-pynav="-1" title="上一年">‹</button>
-          <b>${year}</b>
-          <button type="button" data-pynav="1" title="下一年" ${canNext ? '' : 'disabled'}>›</button>
         </div>
       </div>` : ''}
     </div>`;
@@ -3739,8 +3733,6 @@ const App = {
         this.renderStats();
       };
     });
-    const sc = el.querySelector('#st-scope');
-    if (sc) sc.onchange = e => { st.scope = e.target.value; this.renderStats(); };
     el.querySelectorAll('[data-pyear-view]').forEach(b => {
       b.onclick = () => {
         this._flushReviewSave();

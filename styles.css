@@ -2783,8 +2783,9 @@ html::-webkit-scrollbar, body::-webkit-scrollbar{width:0;height:0;display:none}
 
 /* ============ 统计页 v2：小图表 + 大类/小类排行 + 文字复盘 ============ */
 .stats-toolbar{padding:16px 20px}
-.stats-toolbar-top{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap;margin-bottom:12px}
-.stats-filters{margin-top:2px}
+/* 第一行：收支分析/账户盘点 Tab + 年份切换（年份靠右） */
+.stats-toolbar-head{display:flex;align-items:center;justify-content:space-between;gap:12px;flex-wrap:wrap}
+.stats-toolbar-head .stats-year-nav{margin-left:auto}
 .stats-kpis{margin-bottom:18px}
 .stats-layout{display:grid;grid-template-columns:minmax(300px,340px) minmax(0,1fr);gap:18px;align-items:start}
 .stats-charts{display:flex;flex-direction:column;gap:18px;min-width:0}
