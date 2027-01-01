@@ -3154,7 +3154,7 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .review-evidence{border:1px solid var(--line);border-radius:12px;background:#FCFAF5;padding:12px;display:flex;flex-direction:column;gap:10px;min-width:0;height:560px}
 .re-head{display:flex;justify-content:space-between;align-items:baseline;gap:8px;font-size:12px;font-weight:700}
 .re-head em{font-style:normal;font-weight:500;color:var(--muted);font-size:11px;white-space:nowrap}
-.re-search{height:32px;border:1px solid var(--line);border-radius:9px;background:#fff;padding:0 10px;font-family:inherit;font-size:12.5px;color:var(--text);outline:none}
+.re-search{flex:0 0 auto;height:32px;border:1px solid var(--line);border-radius:9px;background:#fff;padding:0 10px;font-family:inherit;font-size:12.5px;color:var(--text);outline:none}
 .re-search:focus{border-color:var(--primary);box-shadow:0 0 0 3px var(--primary-soft)}
 .re-highlights{display:flex;flex-direction:column;gap:8px;padding:8px;background:#fff;border:1px dashed var(--line);border-radius:9px;max-height:150px;overflow:auto;flex:0 0 auto}
 .re-hl-title{font-size:11px;font-weight:700;color:var(--muted);margin-bottom:4px}
@@ -3199,35 +3199,54 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .rt-swatch:hover{outline:2px solid #E0D3BA;outline-offset:1px}
 .rt-color-btn{position:relative}
 .rt-color-bar{position:absolute;left:8px;right:8px;bottom:5px;height:3px;border-radius:2px;background:#8A6230}
-/* ============ Notion 式块编辑 ============ */
-.notion-editor{position:relative;padding:22px 28px 36px 46px}
-.notion-editor.is-empty:before{content:attr(data-placeholder);position:absolute;left:46px;top:22px;color:#B6AC9C;font-size:14px;line-height:1.9;pointer-events:none}
-.notion-editor .rblock{position:relative;min-height:1.9em;padding:2px 0;margin:1px 0;line-height:1.9;outline:none;white-space:pre-wrap;word-break:break-word}
-.notion-editor .rblock[data-type="h1"]{font-size:24px;line-height:1.35;font-weight:800;margin:18px 0 6px;letter-spacing:-.01em}
-.notion-editor .rblock[data-type="h2"]{font-size:20px;line-height:1.4;font-weight:800;margin:15px 0 5px}
-.notion-editor .rblock[data-type="h3"]{font-size:16.5px;line-height:1.5;font-weight:800;margin:12px 0 4px}
-.notion-editor .rblock[data-type="bullet"],.notion-editor .rblock[data-type="number"]{padding-left:6px}
-.notion-editor .rblock[data-type="bullet"]:before{content:"•";position:absolute;left:-18px;top:0;color:var(--primary);font-weight:700}
-.notion-editor .rblock[data-type="number"]:before{content:attr(data-num) ".";position:absolute;left:-27px;top:0;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}
-.notion-editor .rblock[data-type="quote"]{border-left:3px solid var(--primary);padding:4px 0 4px 14px;margin:8px 0;color:var(--muted);font-style:italic;background:#FAF7F0;border-radius:0 8px 8px 0}
-.rt-float{position:fixed;z-index:80;display:none;max-width:calc(100vw - 16px)}
-.rt-float.show{display:block}
-.rt-float .review-toolbar{border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(63,58,51,.16);background:#fff;padding:6px}
-/* 浮动条贴近视口底部时弹层朝上展开，避免被裁掉 */
-.rt-float .review-toolbar.pop-up .rt-pop{top:auto;bottom:calc(100% + 6px)}
-.rblock-gutter{position:fixed;z-index:70;display:none;flex-direction:column;gap:2px}
-.rblock-gutter.show{display:flex}
-.rblock-gutter button{width:24px;height:24px;border:1px solid transparent;border-radius:6px;background:transparent;color:#B6AC9C;font-size:14px;cursor:pointer;padding:0;line-height:1;font-family:inherit}
-.rblock-gutter button:hover{background:#fff;border-color:var(--line);color:var(--primary)}
-.rblock-menu{position:fixed;z-index:90;display:none;min-width:210px;max-width:260px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 38px rgba(63,58,51,.18);padding:6px}
-.rblock-menu.show{display:block}
-.rblock-menu-title{font-size:10.5px;color:var(--muted);padding:4px 8px 6px;letter-spacing:.04em}
-.rblock-menu-item{display:flex;align-items:center;gap:9px;width:100%;height:34px;border:0;background:transparent;border-radius:7px;padding:0 8px;font-family:inherit;font-size:13px;color:var(--text);cursor:pointer;text-align:left}
-.rblock-menu-item:hover,.rblock-menu-item.on{background:var(--primary-soft)}
-.rm-ico{width:22px;height:22px;border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;color:var(--muted);flex:0 0 auto}
-.rblock-menu-empty{font-size:12px;color:var(--muted);padding:10px}
+/* ============ Notion 式 Block 编辑器 ============ */
+.nb-editor{position:relative;padding:20px 26px 30px 42px}
+.nb-title{font-size:19px;font-weight:800;line-height:1.45;letter-spacing:-.01em;outline:none;padding:2px 0;margin-bottom:8px}
+.nb-title.is-empty:before{content:attr(data-placeholder);color:#C3B9A9;font-weight:600;pointer-events:none}
+.nb-blocks{min-height:120px}
+.nb-block{position:relative;display:flex;align-items:flex-start;gap:0;min-height:1.9em;padding:1px 0;border-radius:6px}
+.nb-block.dragging{opacity:.45}
+.nb-handle{position:absolute;left:-26px;top:2px;width:20px;height:22px;border:0;background:transparent;color:#C3B9A9;font-size:12px;line-height:1;cursor:grab;opacity:0;transition:opacity .12s,color .12s;padding:0;font-family:inherit;letter-spacing:-1px}
+.nb-block:hover .nb-handle{opacity:1}
+.nb-handle:hover{color:var(--primary)}
+.nb-body{position:relative;flex:1;min-width:0;outline:none;font-size:13px;line-height:1.8;color:var(--text);white-space:pre-wrap;word-break:break-word;padding:2px 4px;border-radius:5px}
+.nb-body.is-empty:before{content:attr(data-ph);position:absolute;left:4px;top:2px;color:#C3B9A9;pointer-events:none;white-space:nowrap}
+.nb-block:hover .nb-body{background:#FCFAF5}
+.nb-block[data-type="heading"][data-level="1"] .nb-body{font-size:21px;font-weight:800;line-height:1.4;letter-spacing:-.01em}
+.nb-block[data-type="heading"][data-level="2"] .nb-body{font-size:17px;font-weight:800;line-height:1.45}
+.nb-block[data-type="heading"][data-level="3"] .nb-body{font-size:14.5px;font-weight:700;line-height:1.55}
+.nb-block[data-type="heading"] .nb-body{margin-top:6px;margin-bottom:2px}
+.nb-block[data-type="quote"] .nb-body{border-left:3px solid #E0D3BA;padding-left:12px;color:#6E6A62;background:#FCFAF5;border-radius:0 6px 6px 0;margin:4px 0}
+.nb-block[data-type="bullet"] .nb-body:before{content:"•";position:absolute;margin-left:-14px;color:var(--primary);font-weight:700}
+.nb-block[data-type="number"] .nb-body:before{content:attr(data-num) ".";position:absolute;margin-left:-20px;color:var(--muted);font-size:12px;font-variant-numeric:tabular-nums}
+.nb-block[data-type="bullet"] .nb-body,.nb-block[data-type="number"] .nb-body{padding-left:16px}
+.nb-check{flex:0 0 auto;width:16px;height:16px;margin:6px 2px 0 2px;border:1.5px solid #CFC7BA;border-radius:4px;background:#fff;padding:0;display:flex;align-items:center;justify-content:center;color:#fff;cursor:pointer;transition:background .15s,border-color .15s}
+.nb-check svg{width:11px;height:11px;opacity:0}
+.nb-check:hover{border-color:var(--primary)}
+.nb-check.on{background:var(--primary);border-color:var(--primary)}
+.nb-check.on svg{opacity:1}
+.nb-block[data-type="todo"].is-done .nb-body,.nb-block[data-type="todo"] .nb-body.done{text-decoration:line-through;color:#A9A194}
+.nb-tags{display:flex;flex-wrap:wrap;align-items:center;gap:5px;padding:3px 4px}
+.nb-tag-chip{display:inline-flex;align-items:center;gap:3px;background:var(--primary-soft);border:1px solid #E7DCC9;border-radius:999px;padding:1px 4px 1px 8px;font-size:12px;font-weight:600;color:var(--blue-deep,#7B5D33)}
+.nb-tag-x{border:0;background:transparent;color:#B6AC9C;font-size:12px;line-height:1;cursor:pointer;padding:0 2px;font-family:inherit}
+.nb-tag-x:hover{color:var(--danger)}
+.nb-tag-input{flex:1 1 90px;min-width:80px;border:0;outline:none;background:transparent;font-family:inherit;font-size:12.5px;color:var(--text);height:22px}
+.nb-tag-input::placeholder{color:#C3B9A9}
+.nb-editor .review-mention{display:inline-block;background:#F6EFE3;border:1px solid #E4D8C4;border-radius:6px;padding:0 5px;color:#7B5D33;font-weight:600;font-size:12px;white-space:nowrap}
+/* 块类型菜单（/ 菜单 与 把手菜单共用） */
+.nb-menu{position:fixed;z-index:95;display:none;min-width:196px;max-width:250px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 38px rgba(63,58,51,.16);padding:5px}
+.nb-menu.show{display:block}
+.nb-menu-title{font-size:10.5px;color:var(--muted);padding:4px 8px 5px;letter-spacing:.04em}
+.nb-menu-item{display:flex;align-items:center;gap:8px;width:100%;height:31px;border:0;background:transparent;border-radius:7px;padding:0 8px;font-family:inherit;font-size:12.5px;color:var(--text);cursor:pointer;text-align:left}
+.nb-menu-item:hover,.nb-menu-item.on{background:var(--primary-soft)}
+.nb-menu-item.danger{color:var(--danger)}
+.nb-menu-ico{width:20px;height:20px;border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10px;font-weight:700;color:var(--muted);flex:0 0 auto}
+.nb-menu-sep{height:1px;background:var(--line-soft);margin:4px 6px}
+.nb-menu-empty{font-size:12px;color:var(--muted);padding:10px}
+.nb-drop{position:fixed;z-index:94;display:none;height:2px;background:var(--primary);border-radius:2px;pointer-events:none}
+.nb-drop.show{display:block}
 @media (max-width:900px){
-  .notion-editor{padding:18px 18px 30px 40px}
-  .notion-editor.is-empty:before{left:40px;top:18px}
+  .nb-editor{padding:16px 16px 24px 38px}
+  .nb-handle{opacity:1;color:#D5CCBC}
   .rt-float .review-toolbar{max-width:calc(100vw - 16px)}
 }
