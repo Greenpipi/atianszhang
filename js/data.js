@@ -504,7 +504,7 @@ function compressImage(file, maxSide = 720, quality = 0.72) {
 }
 
 /* ============ 周期性待办账单（与账册分开存储） ============
- * 独立于 records 的 bills 表；「已付」时才写入 records 并回填关联。
+ * 独立于 records 的 bills 表；「已入账」时才写入 records 并回填关联。
  * 这里只放纯计算：周期枚举、到期日、状态判定、年度汇总。 */
 const BILL_CUSTOM_TYPE = '自定义';
 const BILL_TYPES = [
@@ -528,13 +528,31 @@ const BILL_CYCLES = [
 ];
 /* 付款方式：manual 手动付 / auto 自动付（代扣） */
 const BILL_PAY_METHODS = [
-  { key: 'manual', label: '手动付', hint: '到期后自己点「已付」确认' },
+  { key: 'manual', label: '手动付', hint: '到期后自己点「已入账」确认' },
   { key: 'auto', label: '自动付（代扣）', hint: '到期自动入账，无需确认' }
 ];
 function billPayMethod(bill) { return (bill && bill.payment_method === 'auto') ? 'auto' : 'manual'; }
 function billIsAuto(bill) { return billPayMethod(bill) === 'auto'; }
-/* 自动付必须要有预设金额作为入账来源；缺金额属于异常数据，按手动付降级处理 */
-function billAutoReady(bill) { return billIsAuto(bill) && Number(bill && bill.preset_amount) > 0; }
+/* 账单方向：expense 支出待办 / income 收入待办（老数据没有 kind 一律当支出） */
+function billKind(bill) { return (bill && bill.kind === 'income') ? 'income' : 'expense'; }
+function billIsIncome(bill) { return billKind(bill) === 'income'; }
+/* 金额校验：支出必须 > 0；收入允许负数（如冲减、退薪），只要不是 0 */
+function billAmountOK(bill, v) {
+  const n = Number(v);
+  if (!Number.isFinite(n) || n === 0) return false;
+  return billIsIncome(bill) ? true : n > 0;
+}
+/* 金额文案：收入带 + / − 号，支出为负数时按冲减显示 + */
+function billAmountText(v, income) {
+  const n = Number(v);
+  if (!Number.isFinite(n)) return '—';
+  const abs = fmtMoney(Math.abs(n));
+  if (!n) return abs;
+  if (income) return n < 0 ? '−' + abs : '+' + abs;
+  return n < 0 ? '+' + abs : abs;
+}
+/* 自动付必须要有非零预设金额作为入账来源；缺金额属于异常数据，按手动付降级处理 */
+function billAutoReady(bill) { return billIsAuto(bill) && billAmountOK(bill, bill && bill.preset_amount); }
 /* 自动付的「生效下限」：创建日（按本地时区取日期，与 SQL 侧 created_at at time zone 'Asia/Shanghai' 对齐）。
    作用：新建账单时如果开始日期在过去，不该把它当作漏付去补扣历史。 */
 function billAutoFloor(bill) {
@@ -576,7 +594,13 @@ function billOccurrencesUntil(bill, untilDate) {
   }
   return out;
 }
-function billTypeMeta(name) {
+function billTypeMeta(name, kind) {
+  // 收入待办统一走绿色调；小类名能命中关键词时用对应 emoji，否则用钱袋
+  if (kind === 'income') {
+    const t = BILL_TYPES.find(x => x.name === name);
+    const kw = emojiByKeyword(name);
+    return { name: name || '收入', emoji: (t && t.emoji) || (kw === '💸' ? '💰' : kw), color: '#2F855A' };
+  }
   // 出租屋子类（水费/电费/燃气费…）沿用出租屋那套图标配色，待办账单里也一致
   const rental = RENTAL_META[name];
   return BILL_TYPES.find(x => x.name === name)
@@ -665,14 +689,16 @@ function billOccurrenceInMonth(bill, ym) {
   }
   return null;
 }
-/* 账单状态：待支付 / 逾期未处理 / 已支付 / 已暂停 / 已结束 */
+/* 账单状态：待支付/待入账 / 逾期未处理 / 已入账 / 已暂停 / 已结束 */
 function billStatus(bill, today) {
   today = today || todayStr();
   bill = billAutoBase(bill);
   // 展示用类型名：优先「小类」（大类+小类改造后），退回老字段 btype，最后是自定义
   const typeName = bill.sub || (bill.btype === BILL_CUSTOM_TYPE ? (bill.custom_type || '自定义') : bill.btype) || '账单';
   const displayName = typeName;
-  const base = { meta: billTypeMeta(displayName), displayName, today, payMethod: billPayMethod(bill), auto: billAutoReady(bill) };
+  const kind = billKind(bill);
+  const income = kind === 'income';
+  const base = { meta: billTypeMeta(displayName, kind), displayName, today, kind, income, payMethod: billPayMethod(bill), auto: billAutoReady(bill) };
   if (bill.paused) {
     return Object.assign(base, { state: 'paused', label: '已暂停', cls: 'gray', dueDate: null, nextDate: null, paid: false, unpaid: false, paused: true, ended: false, daysSince: null, daysTo: null });
   }
@@ -702,20 +728,22 @@ function billStatus(bill, today) {
   }
 
   const paid = statusPaid;
+  const paidLabel = '已入账';
+  const waitLabel = income ? '待入账' : '待支付';
   let state, label, cls;
   if (ended) { state = 'ended'; label = '已结束'; cls = 'gray'; }
-  else if (!active) { state = paidPeriod ? 'paid' : 'upcoming'; label = paidPeriod ? '已支付' : '待支付'; cls = paidPeriod ? 'green' : 'blue'; }
-  else if (paid) { state = 'paid'; label = '已支付'; cls = 'green'; }
+  else if (!active) { state = paidPeriod ? 'paid' : 'upcoming'; label = paidPeriod ? paidLabel : waitLabel; cls = paidPeriod ? 'green' : 'blue'; }
+  else if (paid) { state = 'paid'; label = paidLabel; cls = 'green'; }
   else {
     const since = dayDiff(active, today);
     if (billAutoReady(bill)) {
       /* 自动付：不等待人工确认、也不进入逾期；「待自动入账」只是入账前的瞬时态
          （定时任务或前端补算失败时才会停留在这里） */
       state = 'auto';
-      label = since >= 0 ? '待自动入账' : '待支付';
+      label = since >= 0 ? '待自动入账' : waitLabel;
       cls = 'blue';
-    } else if (since > 3) { state = 'overdue'; label = '逾期未处理'; cls = 'red'; }
-    else { state = 'pending'; label = '待支付'; cls = 'amber'; }
+    } else if (since > 3) { state = 'overdue'; label = income ? '逾期未入账' : '逾期未处理'; cls = 'red'; }
+    else { state = 'pending'; label = waitLabel; cls = 'amber'; }
   }
 
   let nextDate = null;
@@ -735,7 +763,7 @@ function billDueThisMonth(bill, today) {
   const paid = bill.paid_period || '';
   return !(paid && paid >= occ);
 }
-/* 年度固定支出总览：按类型统计全年预计支出 */
+/* 年度固定收支总览：按类型统计全年预计金额（支出与收入分开成行） */
 function billYearOverview(bills, year) {
   const y = String(year || new Date().getFullYear());
   const from = y + '-01-01', to = y + '-12-31';
@@ -752,14 +780,17 @@ function billYearOverview(bills, year) {
       count++;
     }
     if (!count) return;
+    const kind = billKind(b);
     const name = b.sub || (b.btype === BILL_CUSTOM_TYPE ? (b.custom_type || '自定义') : (b.btype || '其他'));
     const amt = Number(b.preset_amount) || 0;
-    const row = map[name] || (map[name] = { name, count: 0, amount: 0, hasAmount: false });
+    const key = kind + '|' + name;
+    const row = map[key] || (map[key] = { name, kind, count: 0, amount: 0, hasAmount: false });
     row.count += count;
     row.amount += amt * count;
-    if (amt > 0) row.hasAmount = true;
+    if (amt !== 0) row.hasAmount = true;
   });
-  return Object.values(map).sort((a, b) => b.amount - a.amount);
+  // 支出在前、收入在后，同类按金额从大到小
+  return Object.values(map).sort((a, b) => a.kind === b.kind ? b.amount - a.amount : (a.kind === 'income' ? 1 : -1));
 }
 /* 日期显示：M月D日（跨年补年份） */
 function billDateText(d, withYear) {

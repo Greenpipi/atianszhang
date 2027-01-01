@@ -670,7 +670,7 @@ const Store = {
   },
 
   /* 原子认领某一期：只有 paid_period 仍早于 occurrence 时才写入成功。
-     手动「已付」、前端自动补算、服务端定时任务都走这里，避免同一期重复入账。 */
+     手动「已入账」、前端自动补算、服务端定时任务都走这里，避免同一期重复入账。 */
   async claimBillPeriod(id, occurrence, patch) {
     if (this.mode === 'supabase' && this.user) {
       try {

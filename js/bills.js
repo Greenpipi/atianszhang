@@ -1,6 +1,6 @@
 /* ============ 周期性待办账单：渲染 / 交互 ============
  * 依赖 app.js 的 App（弹窗、toast、日历、自定义下拉）与 data.js 的纯计算。
- * 数据存独立 bills 表；仅「已付」时写入 records 并回填 paid_record_id。
+ * 数据存独立 bills 表；仅「已入账」时写入 records 并回填 paid_record_id。
  * 本文件在 app.js 之后以 defer 加载，用 Object.assign 挂到 App 上。
  */
 (function () {
@@ -8,7 +8,7 @@
 
   const state = () => App.state;
   const billList = () => (App.state.bills || []);
-  const amountText = b => (Number(b.preset_amount) > 0 ? fmtMoney(Number(b.preset_amount)) : '<span class="bill-amt-none">未设金额</span>');
+  const amountText = b => (Number(b.preset_amount) ? billAmountText(b.preset_amount, billIsIncome(b)) : '<span class="bill-amt-none">未设金额</span>');
 
   Object.assign(App, {
 
@@ -24,17 +24,19 @@
 
       const dueRows = rows.filter(r => r.st.state === 'overdue' || billDueThisMonth(r.b, today));
       const overdueRows = rows.filter(r => r.st.state === 'overdue');
-      const monthAmount = dueRows.reduce((s, r) => s + (Number(r.b.preset_amount) || 0), 0);
+      const dueExpense = dueRows.filter(r => !billIsIncome(r.b)).reduce((s, r) => s + (Number(r.b.preset_amount) || 0), 0);
+      const dueIncome = dueRows.filter(r => billIsIncome(r.b)).reduce((s, r) => s + (Number(r.b.preset_amount) || 0), 0);
       const activeCount = rows.filter(r => !r.st.paused && !r.st.ended).length;
       const year = String(new Date().getFullYear());
       const yearRows = billYearOverview(bills, year);
-      const yearTotal = yearRows.reduce((s, x) => s + x.amount, 0);
+      const yearExpense = yearRows.filter(x => x.kind !== 'income').reduce((s, x) => s + x.amount, 0);
+      const yearIncome = yearRows.filter(x => x.kind === 'income').reduce((s, x) => s + x.amount, 0);
       const missing = Store.mode === 'supabase' && Store.billsMissing;
 
       el.innerHTML = this.pageHeadHTML('bills') + `
         <div class="bills-head">
           <div class="scope-seg" id="bills-tabs">
-            <button type="button" data-tab="due" class="${tab === 'due' ? 'on' : ''}">本月待付</button>
+            <button type="button" data-tab="due" class="${tab === 'due' ? 'on' : ''}">本月待办</button>
             <button type="button" data-tab="all" class="${tab === 'all' ? 'on' : ''}">全部待办</button>
             <button type="button" data-tab="overview" class="${tab === 'overview' ? 'on' : ''}">今年总览</button>
           </div>
@@ -42,10 +44,10 @@
         </div>
         ${missing ? '<div class="bills-notice">云端尚未创建待办账单数据表。请到「设置 → 云端同步」重新执行建表 SQL（已新增 bills 表）后刷新；账册功能不受影响。</div>' : ''}
         <div class="grid grid-4" style="margin-bottom:18px">
-          <div class="stat-card"><div class="stat-label">本月待付</div><div class="stat-value expense">${fmtMoney(monthAmount)}</div><div class="stat-foot">${dueRows.length} 笔待处理</div></div>
-          <div class="stat-card"><div class="stat-label">逾期未处理</div><div class="stat-value" style="color:${overdueRows.length ? 'var(--danger)' : 'var(--text)'}">${overdueRows.length}</div><div class="stat-foot">${overdueRows.length ? '请尽快确认支付' : '暂无逾期'}</div></div>
-          <div class="stat-card"><div class="stat-label">${year} 年固定支出预计</div><div class="stat-value">${fmtMoney(yearTotal)}</div><div class="stat-foot">共 ${yearRows.reduce((s, x) => s + x.count, 0)} 期</div></div>
-          <div class="stat-card"><div class="stat-label">启用中账单</div><div class="stat-value">${activeCount}</div><div class="stat-foot">共 ${rows.length} 条待办</div></div>
+          <div class="stat-card"><div class="stat-label">本月待付（支出）</div><div class="stat-value expense">${fmtMoney(dueExpense)}</div><div class="stat-foot">${dueRows.filter(r => !billIsIncome(r.b)).length} 笔待处理</div></div>
+          <div class="stat-card"><div class="stat-label">本月待收（收入）</div><div class="stat-value income">${billAmountText(dueIncome, true)}</div><div class="stat-foot">${dueRows.filter(r => billIsIncome(r.b)).length} 笔待入账</div></div>
+          <div class="stat-card"><div class="stat-label">逾期未处理</div><div class="stat-value" style="color:${overdueRows.length ? 'var(--danger)' : 'var(--text)'}">${overdueRows.length}</div><div class="stat-foot">${overdueRows.length ? '请尽快确认入账' : '暂无逾期'}</div></div>
+          <div class="stat-card"><div class="stat-label">${year} 年固定支出预计</div><div class="stat-value">${fmtMoney(yearExpense)}</div><div class="stat-foot">收入 ${billAmountText(yearIncome, true)} · 启用 ${activeCount} 条</div></div>
         </div>
         <div id="bills-body"></div>`;
 
@@ -80,11 +82,11 @@
       if (tab === 'overview') {
         const year = String(new Date().getFullYear());
         const yearRows = billYearOverview(billList(), year);
-        body.innerHTML = this.billOverviewHTML(yearRows, year, yearRows.reduce((s, x) => s + x.amount, 0));
+        body.innerHTML = this.billOverviewHTML(yearRows, year);
       } else if (listRows.length) {
         body.innerHTML = '<div class="bill-list">' + listRows.map(r => this.billCardHTML(r.b, r.st)).join('') + '</div>';
       } else {
-        body.innerHTML = `<div class="card"><div class="empty"><p>${tab === 'due' ? '本月没有待付账单，轻松一下 🎉' : '还没有待办账单，点右上角「添加待办账单」创建第一条'}</p></div></div>`;
+        body.innerHTML = `<div class="card"><div class="empty"><p>${tab === 'due' ? '本月没有待办账单，轻松一下 🎉' : '还没有待办账单，点右上角「添加待办账单」创建第一条'}</p></div></div>`;
       }
       this.bindBillActions(body);
       this.enhanceSelects(body);
@@ -117,9 +119,14 @@
           if (act === 'pay') {
             const card = row || node.closest('.bill-card');
             const inp = card && card.querySelector('[data-bill-amt]');
+            const bill = billList().find(x => x.id === id);
             const v = inp ? Number(inp.value) : NaN;
-            if (inp && !(v > 0)) { this.toast('先填本期金额', 'err'); inp.focus(); return; }
-            this.payBill(id, null, v > 0 ? v : null);
+            if (inp && !billAmountOK(bill, v)) {
+              this.toast(billIsIncome(bill) ? '先填本期收入金额（可为负数）' : '先填本期金额', 'err');
+              inp.focus();
+              return;
+            }
+            this.payBill(id, null, inp && billAmountOK(bill, v) ? v : null);
           }
           else if (act === 'edit') this.openBillModal(id);
           else if (act === 'pause') this.toggleBillPause(id);
@@ -132,7 +139,7 @@
           }
         };
       });
-      // 金额框：回车等于点「已付」，Esc 退出输入
+      // 金额框：回车等于点「已入账」，Esc 退出输入
       scope.querySelectorAll('[data-bill-amt]').forEach(inp => {
         inp.onclick = e => e.stopPropagation();
         inp.onkeydown = e => {
@@ -265,6 +272,7 @@
     billCardHTML(b, st) {
       const meta = st.meta;
       const amt = Number(b.preset_amount);
+      const income = billIsIncome(b);
       const isAuto = billIsAuto(b);
       const autoOk = billAutoReady(b);
       const degraded = isAuto && !autoOk;   // 自动付缺预设金额 → 降级走手动确认
@@ -274,57 +282,59 @@
       } else if (st.ended) {
         dueLine = billDueText(b) + ' · 已结束';
       } else if (st.state === 'paid') {
-        const how = b.paid_by === 'auto' ? '本期已自动扣款' : '本期已支付';
-        dueLine = how + (Number(b.paid_amount) > 0 ? ' ' + fmtMoney(Number(b.paid_amount)) : '') + (st.dueDate ? ' · ' + billDateText(st.dueDate) : '') + (st.nextDate ? ' · 下次 ' + billDateText(st.nextDate) : '');
+        const how = b.paid_by === 'auto' ? '本期已自动入账' : '本期已入账';
+        dueLine = how + (Number(b.paid_amount) ? ' ' + billAmountText(b.paid_amount, income) : '') + (st.dueDate ? ' · ' + billDateText(st.dueDate) : '') + (st.nextDate ? ' · 下次 ' + billDateText(st.nextDate) : '');
       } else if (st.dueDate) {
         const d = st.daysSince;
         if (autoOk && st.state === 'auto') {
           // 自动付：到期即自动入账，这里只是「等定时任务/补算执行」的过渡文案
           const over = d != null && d > 0 ? d : 0;
-          dueLine = billDateText(st.dueDate) + ' 到期 · 将自动扣款并入账' + (over > 0 ? '（已过 ' + over + ' 天，等待入账）' : '');
+          dueLine = billDateText(st.dueDate) + ' 到期 · 将自动' + (income ? '入账' : '扣款并入账') + (over > 0 ? '（已过 ' + over + ' 天，等待入账）' : '');
         } else if (d != null && d > 0) {
-          dueLine = '应于 ' + billDateText(st.dueDate) + ' 支付' + (d > 3 ? ' · 已逾期 ' + d + ' 天' : '');
+          dueLine = '应于 ' + billDateText(st.dueDate) + (income ? ' 入账' : ' 支付') + (d > 3 ? ' · 已逾期 ' + d + ' 天' : '');
         } else if (d === 0) {
-          dueLine = '今天到期 · 请确认是否已付';
+          dueLine = '今天到期 · 请确认是否已' + (income ? '入账' : '付');
         } else if (st.daysTo != null) {
           // 剩余 ≤3 天时倒计时标红，提醒尽快处理
           const urgent = st.daysTo <= 3;
-          dueLine = billDateText(st.dueDate) + ' 到期<span class="bill-countdown' + (urgent ? ' red' : '') + '">（' + st.daysTo + ' 天后）</span>' + (autoOk ? ' · 自动扣款' : '');
+          dueLine = billDateText(st.dueDate) + ' 到期<span class="bill-countdown' + (urgent ? ' red' : '') + '">（' + st.daysTo + ' 天后）</span>' + (autoOk ? (income ? ' · 自动入账' : ' · 自动扣款') : '');
         } else dueLine = billDateText(st.dueDate) + ' 到期';
       }
       // 自动付但没有预设金额：明确告知已降级，避免以为会自动扣款
       if (degraded && !st.paused && !st.ended) dueLine += ' · <span class="bill-warn">未设预设金额，已降级为手动</span>';
       const canPay = !st.paused && !st.ended && !st.paid && !!st.dueDate && !autoOk;
       const canFix = st.state === 'paid' && !!b.paid_record_id;
-      /* 金额区：未付的账单直接给输入框 —— 没预设金额的账单（水费电费等每期不同）
-         就在这里填本期实际金额，回车或点「已付」即入账，不再弹窗追问。 */
+      /* 金额区：未入账的账单直接给输入框 —— 没预设金额的账单（水费电费等每期不同）
+         就在这里填本期实际金额，回车或点「已入账」即入账，不再弹窗追问。
+         收入待办允许负数（冲减 / 退薪），所以不加 min 限制。 */
       const editable = !st.paused && !st.ended && !st.paid && !autoOk;
       let amountHTML;
       if (editable) {
-        amountHTML = `<div class="bill-amount">
-          <input class="bill-amt-input" type="number" inputmode="decimal" min="0" step="0.01"
-                 value="${amt > 0 ? amt : ''}" placeholder="填写金额" data-bill-amt="${b.id}" aria-label="本期金额">${amt > 0 ? '<span class="sub">预设金额</span>' : ''}
+        amountHTML = `<div class="bill-amount${income ? ' income' : ''}">
+          <input class="bill-amt-input${income ? ' income' : ''}" type="${income ? 'text' : 'number'}"${income ? '' : ' inputmode="decimal" min="0"'} step="0.01"
+                 value="${amt ? amt : ''}" placeholder="${income ? '可填负数' : '填写金额'}" data-bill-amt="${b.id}" aria-label="本期${income ? '收入' : '支出'}金额">${amt ? '<span class="sub">预设金额</span>' : ''}
         </div>`;
       } else if (st.paid) {
         const paidAmt = Number(b.paid_amount) || amt;
-        amountHTML = `<div class="bill-amount">${paidAmt > 0 ? fmtMoney(paidAmt) : '—'}<span class="sub">${b.paid_by === 'auto' ? '已自动扣款' : '本期已付'}</span></div>`;
+        amountHTML = `<div class="bill-amount${income ? ' income' : ''}">${paidAmt ? billAmountText(paidAmt, income) : '—'}<span class="sub">${b.paid_by === 'auto' ? '已自动入账' : '本期已入账'}</span></div>`;
       } else {
-        amountHTML = `<div class="bill-amount">${amountText(b)}${amt > 0 ? `<span class="sub">${autoOk ? '预设金额 · 自动扣款' : '预设金额'}</span>` : ''}</div>`;
+        amountHTML = `<div class="bill-amount${income ? ' income' : ''}">${amountText(b)}${amt ? `<span class="sub">${autoOk ? '预设金额 · 自动入账' : '预设金额'}</span>` : ''}</div>`;
       }
-      // 移动端左滑操作区：已付（仅手动付且本期可付）/ 编辑 / 删除
-      // 自动扣款（有预设金额 + 自动付）不出现「已付」，与 PC 端按钮的显示条件保持一致
+      // 移动端左滑操作区：已入账（仅手动付且本期可付）/ 编辑 / 删除
+      // 自动扣款（有预设金额 + 自动付）不出现「已入账」，与 PC 端按钮的显示条件保持一致
       const swipeActs = [
-        canPay ? `<button type="button" class="bill-act act-pay" data-bill-act="pay" data-bid="${b.id}">已付</button>` : '',
+        canPay ? `<button type="button" class="bill-act act-pay" data-bill-act="pay" data-bid="${b.id}">已入账</button>` : '',
         `<button type="button" class="bill-act act-edit" data-bill-act="edit" data-bid="${b.id}">编辑</button>`,
         `<button type="button" class="bill-act act-del" data-bill-act="del" data-bid="${b.id}">删除</button>`
       ].join('');
       return `
-      <div class="bill-row ${st.cls}" data-bill-row="${b.id}" data-open="0">
+      <div class="bill-row ${st.cls}${income ? ' bill-row-income' : ''}" data-bill-row="${b.id}" data-open="0">
         <div class="bill-swipe-acts" aria-hidden="true">${swipeActs}</div>
-        <div class="bill-card ${st.cls}">
+        <div class="bill-card ${st.cls}${income ? ' bill-income' : ''}">
           <div class="bill-ico" style="background:${meta.color}1F;color:${meta.color}">${meta.emoji}</div>
           <div class="bill-main" data-bill-act="detail" data-bid="${b.id}" title="查看账单详情">
             <div class="bill-name">${esc(b.name || st.displayName)}
+              <span class="badge ${income ? 'badge-income' : 'badge-expense'}">${income ? '收入' : '支出'}</span>
               <span class="badge badge-${st.cls}">${esc(st.label)}</span>
               ${isAuto ? '<span class="badge badge-auto">自动</span>' : ''}
               ${st.state === 'paid' && b.paid_record_id ? '<span class="badge badge-green">已入账</span>' : ''}
@@ -335,7 +345,7 @@
           </div>
           ${amountHTML}
           <div class="bill-acts">
-            ${canPay ? '<button class="btn btn-primary btn-sm" data-bill-act="pay" data-bid="' + b.id + '">已付</button>' : ''}
+            ${canPay ? '<button class="btn btn-primary btn-sm' + (income ? ' btn-income' : '') + '" data-bill-act="pay" data-bid="' + b.id + '">已入账</button>' : ''}
             ${canFix ? '<button class="btn btn-ghost btn-sm" data-bill-act="fix" data-bid="' + b.id + '">修正金额</button>' : ''}
             <button class="btn btn-ghost btn-sm" data-bill-act="edit" data-bid="${b.id}">编辑</button>
             <button class="btn btn-ghost btn-sm" data-bill-act="pause" data-bid="${b.id}">${b.paused ? '启用' : '暂停'}</button>
@@ -345,19 +355,24 @@
       </div>`;
     },
 
-    billOverviewHTML(yearRows, year, total) {
-      const rows = yearRows.map(r => `
+    billOverviewHTML(yearRows, year) {
+      const totalExpense = yearRows.filter(x => x.kind !== 'income').reduce((s, x) => s + x.amount, 0);
+      const totalIncome = yearRows.filter(x => x.kind === 'income').reduce((s, x) => s + x.amount, 0);
+      const rows = yearRows.map(r => {
+        const income = r.kind === 'income';
+        return `
         <tr>
-          <td>${esc(r.name)}</td>
+          <td>${esc(r.name)} <span class="badge ${income ? 'badge-income' : 'badge-expense'}">${income ? '收入' : '支出'}</span></td>
           <td class="num">${r.count}</td>
           <td class="num">${r.hasAmount ? fmtMoney(r.amount / r.count, { plain: true }) : '<span style="color:var(--muted)">未设</span>'}</td>
-          <td class="num"><b>${r.hasAmount ? fmtMoney(r.amount) : '—'}</b></td>
-        </tr>`).join('');
+          <td class="num"><b class="${income ? 'amount-income' : ''}">${r.hasAmount ? billAmountText(r.amount, income) : '—'}</b></td>
+        </tr>`;
+      }).join('');
       return `
       <div class="card">
         <div class="card-head">
-          <div><div class="card-title">${year} 年固定支出总览</div><div class="card-sub">按账单类型统计全年预计支出（不含已暂停/已结束）</div></div>
-          <span class="badge badge-purple">合计 ${fmtMoney(total)}</span>
+          <div><div class="card-title">${year} 年固定收支总览</div><div class="card-sub">按账单类型统计全年预计金额（不含已暂停/已结束）</div></div>
+          <span class="badge badge-purple">支出 ${fmtMoney(totalExpense)} · 收入 ${billAmountText(totalIncome, true)}</span>
         </div>
         <div style="overflow-x:auto">
           <table class="tbl">
@@ -377,7 +392,7 @@
       }
       const b = billId ? billList().find(x => x.id === billId) : null;
       const d = b || Object.assign({
-        name: '', cat: '', sub: '', cycle: 'monthly', cycle_months: 1,
+        name: '', cat: '', sub: '', kind: 'expense', cycle: 'monthly', cycle_months: 1,
         due_day: 15, due_month: new Date().getMonth() + 1,
         start_date: todayStr(), end_mode: 'never', end_date: '', preset_amount: null, note: '',
         payment_method: 'manual'
@@ -388,17 +403,28 @@
       // 大类 / 小类：与「新增记账」完全一致（大类来自账本分类，小类取该大类下的子类）
       const ledgerId = this.state.currentLedgerId || ((this.state.ledgers || [])[0] || {}).id;
       const cats = this.catsOf(ledgerId);
-      const defCat = (d.cat && cats.some(c => c.name === d.cat)) ? d.cat
-        : (cats.some(c => c.name === '固定支出') ? '固定支出' : ((cats[0] || {}).name || ''));
-      const catOpts = cats.map(c => `<option value="${esc(c.name)}" ${defCat === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
-      const subsOf = name => {
+      let curKind = billKind(d);
+      // 按「支出 / 收入」筛选可选的账本大类（收入待办只列收入类大类）
+      const catsOfKind = k => {
+        const pool = cats.filter(c => ((c.kind === 'income') ? 'income' : 'expense') === k);
+        return pool.length ? pool : cats;
+      };
+      const firstCatOf = k => {
+        const pool = catsOfKind(k);
+        if (k === 'income') return ((pool.find(c => c.kind === 'income') || pool[0] || {}).name || '');
+        return pool.some(c => c.name === '固定支出') ? '固定支出' : ((pool[0] || {}).name || '');
+      };
+      const pool0 = catsOfKind(curKind);
+      const defCat = (d.cat && pool0.some(c => c.name === d.cat)) ? d.cat : firstCatOf(curKind);
+      const catOpts = pool0.map(c => `<option value="${esc(c.name)}" ${defCat === c.name ? 'selected' : ''}>${esc(c.name)}</option>`).join('');
+      const subsOf = (name, k) => {
         const c = this.catByName(ledgerId, name);
         const list = ((c && c.subs) || []).slice();
-        // 合并 10 种预设类型，保证还没建过小类时也能直接选到房贷 / 水电燃气等
-        BILL_TYPES.forEach(t => { if (!list.includes(t.name)) list.push(t.name); });
+        // 合并 10 种预设类型，保证还没建过小类时也能直接选到房贷 / 水电燃气等（仅支出）
+        if (k !== 'income') BILL_TYPES.forEach(t => { if (!list.includes(t.name)) list.push(t.name); });
         return list;
       };
-      const firstSubs = subsOf(defCat);
+      const firstSubs = subsOf(defCat, curKind);
       const defSub = firstSubs.includes(d.sub) ? d.sub
         : (firstSubs.includes(d.btype) ? d.btype : (firstSubs[0] || ''));
       const subOpts = firstSubs.map(s => `<option value="${esc(s)}" ${defSub === s ? 'selected' : ''}>${esc(s)}</option>`).join('');
@@ -407,7 +433,14 @@
       const mask = this.openModal(`
         <div class="modal-title">${b ? '编辑待办账单' : '添加待办账单'}<button class="icon-btn" style="display:flex" data-close>✕</button></div>
         <div class="modal-body">
-          <div class="field"><label>账单名称</label><input id="bm-name" type="text" maxlength="40" placeholder="如：招商银行房贷" value="${esc(d.name)}"></div>
+          <div class="field"><label>账单名称</label><input id="bm-name" type="text" maxlength="40" placeholder="如：招商银行房贷 / 每月工资" value="${esc(d.name)}"></div>
+          <div class="field">
+            <label>账单类型</label>
+            <div class="scope-seg bill-kind-seg" id="bm-kind">
+              <button type="button" data-kind="expense" class="${curKind === 'expense' ? 'on' : ''}">支出待办</button>
+              <button type="button" data-kind="income" class="${curKind === 'income' ? 'on' : ''}">收入待办</button>
+            </div>
+          </div>
           <div class="field-row">
             <div class="field"><label>大类</label><select id="bm-cat">${catOpts}</select></div>
             <div class="field"><label>小类</label><select id="bm-sub">${subOpts}</select></div>
@@ -435,11 +468,12 @@
             <div class="field" id="bm-end-field" ${d.end_mode === 'date' ? '' : 'hidden'}><label>结束于</label><input id="bm-end" type="text" class="cal-input" readonly value="${esc(d.end_date || '')}" data-date="${esc(d.end_date || '')}" placeholder="选择日期"></div>
           </div>
           <div class="field-row">
-            <div class="field"><label>预设金额（元）<span id="bm-amt-opt" class="amt-opt">可选</span></label><input id="bm-amount" class="amt-input" type="number" min="0" step="0.01" placeholder="0.00" value="${d.preset_amount != null ? Number(d.preset_amount) : ''}"></div>
+            <div class="field"><label id="bm-amount-label">预设金额（元）<span id="bm-amt-opt" class="amt-opt">可选</span></label><input id="bm-amount" class="amt-input" type="${curKind === 'income' ? 'text' : 'number'}"${curKind === 'income' ? '' : ' min="0"'} step="0.01" placeholder="${curKind === 'income' ? '可填负数' : '0.00'}" value="${d.preset_amount != null ? Number(d.preset_amount) : ''}"></div>
           </div>
           <div class="field"><label>备注</label><textarea id="bm-note" rows="2" placeholder="选填">${esc(d.note || '')}</textarea></div>
           <p class="bill-form-tip" id="bm-preview"></p>
-          <p class="bill-form-tip">预设金额设置后每期沿用，直到你手动修改；手动付在确认「已付」时若没有预设金额，会提示填写实际金额。</p>
+          <p class="bill-form-tip" id="bm-amount-tip">${curKind === 'income' ? '收入待办允许负数（填写负数表示冲减 / 退回，入账时按负收入记入账册）。' : ''}</p>
+          <p class="bill-form-tip" id="bm-foot-tip">预设金额设置后每期沿用，直到你手动修改；手动入账时若没有预设金额，会提示填写实际金额${curKind === 'income' ? '（收入可填负数）' : ''}。</p>
         </div>
         <div class="modal-foot"><div class="modal-acts">
           ${b ? '<button class="btn btn-danger" id="bm-del" style="margin-right:auto">删除</button>' : ''}
@@ -472,10 +506,42 @@
       endModeSel.onchange = refresh;
       // 切大类时重建小类选项
       const fillSubs = () => {
-        subSel.innerHTML = subsOf(catSel.value).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
+        subSel.innerHTML = subsOf(catSel.value, curKind).map(s => `<option value="${esc(s)}">${esc(s)}</option>`).join('');
         this.enhanceSelects(subSel);
       };
       this.enhanceSelects(mask);
+
+      // 支出 / 收入 切换：重建大类（收入只列收入类大类）、金额校验与提示
+      const kindSync = () => {
+        const pool = catsOfKind(curKind);
+        catSel.innerHTML = pool.map(c => `<option value="${esc(c.name)}">${esc(c.name)}</option>`).join('');
+        fillSubs();
+        this.enhanceSelects(catSel);
+        const amtEl = $('bm-amount');
+        if (curKind === 'income') {
+          amtEl.setAttribute('type', 'text');
+          amtEl.removeAttribute('min');
+        } else {
+          amtEl.setAttribute('type', 'number');
+          amtEl.setAttribute('min', '0');
+        }
+        amtEl.placeholder = curKind === 'income' ? '可填负数' : '0.00';
+        const tip = $('bm-amount-tip');
+        if (tip) tip.textContent = curKind === 'income'
+          ? '收入待办允许负数（填写负数表示冲减 / 退回，入账时按负收入记入账册）。'
+          : '';
+        const foot = $('bm-foot-tip');
+        if (foot) foot.textContent = '预设金额设置后每期沿用，直到你手动修改；手动入账时若没有预设金额，会提示填写实际金额' + (curKind === 'income' ? '（收入可填负数）' : '') + '。';
+        mask.querySelectorAll('#bm-kind [data-kind]').forEach(btn => btn.classList.toggle('on', btn.dataset.kind === curKind));
+        updatePreview();
+      };
+      mask.querySelectorAll('#bm-kind [data-kind]').forEach(btn => {
+        btn.onclick = () => {
+          if (btn.dataset.kind === curKind) return;
+          curKind = btn.dataset.kind;
+          kindSync();
+        };
+      });
 
       // 付款方式：选「自动付」时提示必须填预设金额，并同步金额标签
       const pmSync = () => {
@@ -538,10 +604,12 @@
         if (endMode === 'date' && !endDate) return this.toast('请选择结束日期', 'err');
         if (endMode === 'date' && endDate < startDate) return this.toast('结束日期不能早于开始日期', 'err');
         const amtRaw = $('bm-amount').value;
-        const preset = amtRaw === '' ? null : Math.max(0, Number(amtRaw) || 0);
+        // 支出金额不能为负；收入允许负数（冲减 / 退回）
+        const preset = amtRaw === '' ? null
+          : (curKind === 'income' ? (Number(amtRaw) || 0) : Math.max(0, Number(amtRaw) || 0));
         const pmChecked = mask.querySelector('input[name="bm-pm"]:checked');
         const paymentMethod = (pmChecked && pmChecked.value) === 'auto' ? 'auto' : 'manual';
-        if (paymentMethod === 'auto' && !(Number(preset) > 0)) {
+        if (paymentMethod === 'auto' && !billAmountOK({ kind: curKind }, preset)) {
           this.toast('自动付账单需先填写预设金额', 'err');
           const amtEl = $('bm-amount');
           if (amtEl) { amtEl.focus(); amtEl.classList.add('invalid'); }
@@ -550,6 +618,7 @@
         const note = $('bm-note').value.trim();
         const row = {
           name, cat, sub, btype: sub, // btype 继续写入，兼容旧版本客户端与年度统计
+          kind: curKind,
           cycle, cycle_months: cycleMonths,
           due_day: dueDay, due_month: dueMonth,
           start_date: startDate, end_mode: endMode, end_date: endDate,
@@ -600,12 +669,15 @@
       } catch (e) { this.toast(e.message || '删除失败', 'err'); }
     },
 
-    /* ---------- 入账：手动「已付」与自动付共用 ---------- */
-    /* 该账单该落到哪个大类/小类：优先用账单里选好的，老数据退回「固定支出」+ 类型名 */
+    /* ---------- 入账：手动「已入账」与自动付共用 ---------- */
+    /* 该账单该落到哪个大类/小类：优先用账单里选好的，老数据退回「固定支出」/ 收入大类 + 类型名 */
     _billEntryTarget(b, ledgerId) {
       const st = billStatus(b, todayStr());
+      const income = billIsIncome(b);
+      const firstCatOfKind = k => ((this.catsOf(ledgerId).find(c => ((c.kind === 'income') ? 'income' : 'expense') === k) || {}).name || '');
       const cat = (b.cat && this.catByName(ledgerId, b.cat)) ? b.cat
-        : (this.catByName(ledgerId, '固定支出') ? '固定支出' : ((this.catsOf(ledgerId)[0] || {}).name || ''));
+        : income ? (firstCatOfKind('income') || (this.catByName(ledgerId, '综合收入') ? '综合收入' : ''))
+          : (this.catByName(ledgerId, '固定支出') ? '固定支出' : ((this.catsOf(ledgerId).filter(c => c.kind !== 'income')[0] || {}).name || ''));
       const catObj = this.catByName(ledgerId, cat);
       const subs = (catObj && catObj.subs) || [];
       let sub = b.sub || b.btype || b.name || st.displayName;
@@ -616,10 +688,11 @@
     },
 
     /* 结清某一期：先原子认领（防并发重复入账）→ 写 records → 回填关联
-       by = 'manual'（用户点已付）| 'auto'（到期自动扣款）
+       by = 'manual'（用户点已入账）| 'auto'（到期自动扣款）
        返回 false 表示该期已被其他地方处理过，调用方应停止 */
     async _settleBill(b, occurrence, amount, by) {
       const prevPeriod = b.paid_period || '';
+      const income = billIsIncome(b);
       const ledgerId = this.state.currentLedgerId || ((this.state.ledgers || [])[0] || {}).id;
       if (!ledgerId) throw new Error('请先选择一个账本');
       const target = this._billEntryTarget(b, ledgerId);
@@ -633,16 +706,16 @@
       if (!claimed) return false;
       Object.assign(b, { paid_period: occurrence, paid_amount: amount, paid_by: by, paid_at: nowIso });
       try {
-        // 已付就当天的账：应期还没到（提前付）就记在今天，避免账册里出现未来日期的记录
+        // 已入账就当天的账：应期还没到（提前入账）就记在今天，避免账册里出现未来日期的记录
         const entryDate = occurrence > todayStr() ? todayStr() : occurrence;
         const rec = await Store.insert('records', {
           ledger_id: ledgerId,
           category: target.cat,
           sub: target.sub,
           amount,
-          note: '周期性账单：' + (b.name || '账单') + (by === 'auto' ? '（自动扣款）' : ''),
+          note: (income ? '周期性收入：' : '周期性账单：') + (b.name || '账单') + (by === 'auto' ? (income ? '（自动入账）' : '（自动扣款）') : ''),
           date: entryDate,
-          kind: 'expense',
+          kind: income ? 'income' : 'expense',
           favorite: false,
           rating: 0,
           // 大类是「出租屋」的账单要打出租屋标记，才能出现在出租屋明细与统计里
@@ -669,34 +742,35 @@
       if (this.updateBillsBadge) this.updateBillsBadge();
     },
 
-    /* ---------- 手动付：确认已付 ---------- */
+    /* ---------- 手动付：确认已入账 ---------- */
     async payBill(billId, dueDate, amountInput) {
       const b = billList().find(x => x.id === billId);
       if (!b) { this.toast('账单不存在'); return false; }
       if (billAutoReady(b)) { this.toast('该账单为自动付，到期会自动入账'); return false; }
+      const income = billIsIncome(b);
       const today = todayStr();
       const st = billStatus(b, today);
       const occurrence = dueDate || st.dueDate || st.nextDate;
       if (!occurrence) { this.toast('该账单暂无应期'); return false; }
-      if (b.paid_period && b.paid_period >= occurrence) { this.toast('该期已支付'); return false; }
+      if (b.paid_period && b.paid_period >= occurrence) { this.toast('该期已入账'); return false; }
 
-      // 金额来源：卡片输入框 > 预设金额 > 弹窗补填（其它入口调用时兜底）
-      let amount = Number(amountInput) > 0 ? Number(amountInput) : Number(b.preset_amount);
-      if (!(amount > 0)) {
-        const raw = await this.promptDialog('填写实际金额', '本期「' + (b.name || st.displayName) + '」实际支付金额（元）', '');
+      // 金额来源：卡片输入框 > 预设金额 > 弹窗补填（其它入口调用时兜底）；收入允许负数
+      let amount = billAmountOK(b, amountInput) ? Number(amountInput) : Number(b.preset_amount);
+      if (!billAmountOK(b, amount)) {
+        const raw = await this.promptDialog('填写实际金额', '本期「' + (b.name || st.displayName) + '」实际' + (income ? '收入' : '支付') + '金额（元' + (income ? '，可填负数' : '') + '）', '');
         if (raw == null) return false;
         amount = Number(raw);
-        if (!(amount > 0)) { this.toast('请输入正确金额', 'err'); return false; }
+        if (!billAmountOK(b, amount)) { this.toast('请输入正确金额', 'err'); return false; }
       }
 
       try {
         const ok = await this._settleBill(b, occurrence, amount, 'manual');
-        if (!ok) { this.toast('该期已支付'); return false; }
-        this.toast('已确认支付 ' + fmtMoney(amount) + '，已记入账册', 'ok');
+        if (!ok) { this.toast('该期已入账'); return false; }
+        this.toast('已入账 ' + billAmountText(amount, income) + '，已记入账册', 'ok');
         this.refreshBillViews();
         return true;
       } catch (e) {
-        this.toast(e.message || '支付确认失败', 'err');
+        this.toast(e.message || '入账失败', 'err');
         return false;
       }
     },
@@ -742,6 +816,7 @@
       const today = todayStr();
       const st = billStatus(b, today);
       const base = billAutoBase(b);
+      const income = billIsIncome(b);
       const isAuto = billIsAuto(b);
       const amt = Number(b.preset_amount);
       const paidPeriod = b.paid_period || '';
@@ -765,8 +840,8 @@
           : st.daysSince === 0 ? '今天到期'
             : (st.daysTo != null ? st.daysTo + ' 天后' : '');
       const statusText = st.paused ? '已暂停' : st.ended ? '已结束'
-        : st.paid ? (b.paid_by === 'auto' ? '已自动扣款' : '已支付')
-          : st.label;   // 未付时沿用状态机的文案（待支付 / 待自动入账）
+        : st.paid ? (b.paid_by === 'auto' ? '已自动入账' : '已入账')
+          : st.label;   // 未入账时沿用状态机的文案（待支付 / 待自动入账）
       const endText = (b.end_mode === 'date' && b.end_date) ? b.end_date : '永不结束';
       const paidAtText = b.paid_at ? (() => {
         const d = new Date(b.paid_at);
@@ -784,13 +859,14 @@
             <div class="bd-sub">${esc(b.cat || '未分类')}${b.sub ? ' / ' + esc(b.sub) : ''} · ${esc(billDueText(b))}</div>
           </div>
           <div class="bd-badges">
+            <span class="badge ${income ? 'badge-income' : 'badge-expense'}">${income ? '收入' : '支出'}</span>
             <span class="badge badge-${st.cls}">${esc(statusText)}</span>
             <span class="badge ${isAuto ? 'badge-auto' : 'badge-gray'}">${isAuto ? '自动' : '手动'}</span>
           </div>
         </div>
         <div class="bd-grid">
           ${item('本期应期', st.dueDate ? esc(billDateText(st.dueDate, true)) + (remain ? '（' + esc(remain) + '）' : '') : '—')}
-          ${item('预设金额', amt > 0 ? fmtMoney(amt) : '未设置')}
+          ${item('预设金额', amt ? billAmountText(amt, income) : '未设置')}
           ${item('开始日期', esc(b.start_date || '—'))}
           ${item('结束日期', esc(endText))}
           ${st.nextDate ? item('下次到期', esc(billDateText(st.nextDate, true))) : ''}
@@ -798,16 +874,16 @@
         </div>
         ${paidPeriod ? `
         <div class="bd-sec">最近一次入账</div>
-        <div class="bd-paid">
-          <b>${fmtMoney(paidAmt)}</b>
-          <span>${esc(billDateText(paidPeriod, true))} 的期次 · ${b.paid_by === 'auto' ? '自动扣款' : '手动确认'}${paidAtText ? ' · ' + paidAtText + ' 入账' : ''}</span>
+        <div class="bd-paid${income ? ' income' : ''}">
+          <b>${billAmountText(paidAmt, income)}</b>
+          <span>${esc(billDateText(paidPeriod, true))} 的期次 · ${b.paid_by === 'auto' ? (income ? '自动入账' : '自动扣款') : '手动确认'}${paidAtText ? ' · ' + paidAtText + ' 入账' : ''}</span>
           ${b.paid_record_id ? '<em class="bd-tag">已记入账册</em>' : '<em class="bd-tag gray">账册记录已删除</em>'}
         </div>` : ''}
         <div class="bd-sec">期次（共 ${terms.length} 期）</div>
         <div class="bd-terms">
           ${shown.length ? shown.map(t => `<div class="bd-term${t.paid ? ' paid' : ''}">
             <span>${esc(billDateText(t.d, true))}</span>
-            <em>${t.paid ? (b.paid_by === 'auto' ? '已自动扣款' : '已付') : (t.d === st.dueDate ? esc(statusText) : '未付')}</em>
+            <em>${t.paid ? (b.paid_by === 'auto' ? '已自动入账' : '已入账') : (t.d === st.dueDate ? esc(statusText) : (income ? '未入账' : '未付'))}</em>
           </div>`).join('') : '<div class="bd-empty">该周期内没有应期</div>'}
           ${terms.length > shown.length ? '<div class="bd-more">仅显示当前附近的期次</div>' : ''}
         </div>
@@ -834,19 +910,19 @@
       if (!b.paid_record_id) { this.toast('这一期没有关联的账册记录，无法修正'); return false; }
       const raw = await this.promptDialog(
         '修正入账金额',
-        (b.name || '账单') + ' · ' + billDateText(b.paid_period) + ' 的实际金额（只改这一笔，不改预设金额）',
+        (b.name || '账单') + ' · ' + billDateText(b.paid_period) + ' 的实际金额（只改这一笔，不改预设金额' + (billIsIncome(b) ? '，可填负数' : '') + '）',
         String(Number(b.paid_amount) || '')
       );
       if (raw == null) return false;
       const amount = Number(raw);
-      if (!(amount > 0)) { this.toast('请输入正确金额', 'err'); return false; }
+      if (!billAmountOK(b, amount)) { this.toast('请输入正确金额', 'err'); return false; }
       try {
         await Store.update('records', b.paid_record_id, { amount });
         await Store.update('bills', b.id, { paid_amount: amount });
         b.paid_amount = amount;
         const rec = (this.state.records || []).find(r => r.id === b.paid_record_id);
         if (rec) rec.amount = amount;
-        this.toast('已修正为 ' + fmtMoney(amount) + '，预设金额不变', 'ok');
+        this.toast('已修正为 ' + billAmountText(amount, billIsIncome(b)) + '，预设金额不变', 'ok');
         this.renderBills();
         return true;
       } catch (e) {
@@ -858,7 +934,7 @@
     /* ---------- 出租屋固定费用并入待办账单（一次性，幂等） ----------
        出租屋页的「固定费用」原来存在 budgets（月金额）里，现在统一为待办账单：
        每项房租 / 水费 / 电费…各建一条每月账单，金额沿用原月金额，
-       本月已经记过账的直接标记为已付，不会重复入账。 */
+       本月已经记过账的直接标记为已入账，不会重复入账。 */
     async migrateRentalBills() {
       if (Store.mode === 'supabase' && Store.billsMissing) return 0;
       const key = 'fin_rental_bills_' + ((Store.user && Store.user.email) || '');

@@ -3257,3 +3257,35 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
   .nb-handle{opacity:1;color:#D5CCBC}
   .rt-float .review-toolbar{max-width:calc(100vw - 16px)}
 }
+
+/* ---------- 待办账单：收入待办与支出待办的区分 ---------- */
+.badge-income{background:#E3F3E8;color:#2F855A}
+.badge-expense{background:#F3EBDD;color:#8B6B3F}
+/* 卡片：左侧绿色竖条 + 淡绿底，和支出的金棕色一眼分开 */
+.bill-list .bill-card.bill-income,
+.bill-row .bill-card.bill-income{
+  border-color:#CFE6D6;
+  background:linear-gradient(90deg,rgba(124,140,114,.10),rgba(124,140,114,0) 46%),#FBFDFA;
+  box-shadow:inset 3px 0 0 #7C8C72;
+}
+.bill-list .bill-card.bill-income.red{border-color:#EBCFC8;background:#FFF8F8}
+.bill-card.bill-income .bill-name{color:#31543F}
+/* 金额 */
+.bill-amount.income{color:#2F855A}
+.bill-amount.income .sub{color:#5C7B67}
+.bill-amt-input.income{border-color:#CFE6D6;color:#2F855A}
+.bill-amt-input.income:focus{border-color:#2F855A;box-shadow:0 0 0 3px rgba(47,133,90,.12)}
+.amount-income{color:#2F855A}
+/* 按钮：收入待办用绿色「已入账」 */
+.btn.btn-income{background:#2F855A;border-color:#2F855A;color:#fff}
+.btn.btn-income:hover{background:#276B49}
+.bill-row-income .bill-act.act-pay{background:#2F855A}
+/* 类型切换（支出 / 收入） */
+.bill-kind-seg{margin-top:2px}
+.bill-kind-seg button{min-width:96px}
+/* 详情弹窗 */
+.bd-paid.income{background:#F1F8F3;border-color:#CFE6D6}
+.bd-paid.income b{color:#2F855A}
+.bd-paid.income span{color:#3C5F49}
+/* 首页待办卡 */
+.hp-bill.income .hp-bill-right b{color:#2F855A}

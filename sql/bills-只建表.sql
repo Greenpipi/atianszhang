@@ -8,6 +8,7 @@ create table if not exists bills (
   id uuid primary key default gen_random_uuid(),
   user_id uuid not null references auth.users(id) on delete cascade,
   name text not null default '',
+  kind text not null default 'expense',
   cat text not null default '',
   sub text not null default '',
   btype text not null default '',

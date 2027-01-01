@@ -28,7 +28,7 @@ const App = {
     bills: [],              // 周期性待办账单（独立于 records）
     accounts: [],           // 账户余额快照（每个账户一行，balances 存各期余额）
     reviews: [],            // 统计复盘白板（每个期间一条）
-    billsTab: 'due',        // due 本月待付 / all 全部 / overview 今年总览
+    billsTab: 'due',        // due 本月待办 / all 全部 / overview 今年总览
     currentLedgerId: null,
     ledgerMonth: thisMonth(),
     wish: { sort: 'date-desc', tag: '', cats: [], open: [] },
@@ -1895,12 +1895,13 @@ const App = {
       const tone = diff < 0 ? 'over' : diff <= 3 ? 'soon' : '';
       const when = diff < 0 ? '已逾期 ' + (-diff) + ' 天' : diff === 0 ? '今天到期' : diff + ' 天后';
       const nm = b.name || b.sub || b.cat || '待办账单';
-      return '<div class="hp-bill" data-hp-go="#/bills">' +
+      const income = billIsIncome(b);
+      return '<div class="hp-bill' + (income ? ' income' : '') + '" data-hp-go="#/bills">' +
         '<span class="hp-bill-check"></span>' +
-        '<div class="hp-bill-main"><b>' + esc(nm) + '</b><span>' + esc(due.slice(5).replace('-', ' / ')) + ' · ' + (b.payment_method === 'auto' ? '自动付' : '手动付') + '</span></div>' +
-        '<div class="hp-bill-right"><b>' + fmtMoney(b.preset_amount || 0, { plain: true }) + '</b><em class="' + tone + '">' + when + '</em></div>' +
+        '<div class="hp-bill-main"><b>' + esc(nm) + '</b><span>' + esc(due.slice(5).replace('-', ' / ')) + ' · ' + (income ? '收入' : '支出') + ' · ' + (b.payment_method === 'auto' ? '自动付' : '手动付') + '</span></div>' +
+        '<div class="hp-bill-right"><b>' + billAmountText(b.preset_amount || 0, income) + '</b><em class="' + tone + '">' + when + '</em></div>' +
         '</div>';
-    }).join('') : '<p class="hp-empty-line">本月没有待付账单</p>';
+    }).join('') : '<p class="hp-empty-line">本月没有待办账单</p>';
 
     /* 近 7 日支出 */
     const days = [];
@@ -2007,7 +2008,7 @@ const App = {
           </section>
 
           <section class="hp-card hp-bills">
-            <div class="hp-card-head"><h2>待办账单</h2><span class="hp-badge ${bills.length ? 'coral' : 'plain'}">${bills.length ? bills.length + ' 笔待付' : '已清'}</span></div>
+            <div class="hp-card-head"><h2>待办账单</h2><span class="hp-badge ${bills.length ? 'coral' : 'plain'}">${bills.length ? bills.length + ' 笔待办' : '已清'}</span></div>
             <div class="hp-card-body hp-bill-list">${billsHTML}</div>
           </section>
         </aside>
@@ -5975,7 +5976,7 @@ const App = {
         <div id="rental-recs"></div>
       </div>`;
 
-    // 固定费用卡片：与待办账单同一套交互（填金额 / 已付 / 编辑 / 暂停 / 删除）
+    // 固定费用卡片：与待办账单同一套交互（填金额 / 已入账 / 编辑 / 暂停 / 删除）
     this.bindBillActions(el);
     el.querySelector('#fixed-add').onclick = () => this.openBillModal(null, { cat: RENTAL_CAT });
 
@@ -7938,7 +7939,7 @@ begin
     created_at timestamptz not null default now()
   ) $ddl$;
 
-  -- 周期性待办账单（与 records 分开存储；确认已付时才写入 records）
+  -- 周期性待办账单（与 records 分开存储；确认已入账时才写入 records）
   execute $ddl$ create table if not exists bills (
     id uuid primary key default gen_random_uuid(),
     user_id uuid not null references auth.users(id) on delete cascade,

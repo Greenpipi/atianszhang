@@ -55,7 +55,7 @@ begin
     select * from public.bills
      where payment_method = 'auto'
        and paused = false
-       and coalesce(preset_amount, 0) > 0
+       and coalesce(preset_amount, 0) <> 0
   loop
     -- 已过结束日期：不再结算
     if b.end_mode = 'date' and coalesce(b.end_date, '') <> ''
@@ -80,11 +80,15 @@ begin
                  else 1
                end;
 
-    -- 大类：账单自己选的 → 「固定支出」→ 该账本第一个分类
+    -- 大类：账单自己选的 → 收入待办取收入大类 / 支出待办取「固定支出」→ 该账本第一个同类分类
     v_cat := null;
     if coalesce(b.cat, '') <> '' then
       select c.name into v_cat from public.categories c
        where c.ledger_id = v_lid and c.name = b.cat limit 1;
+    end if;
+    if v_cat is null and coalesce(b.kind, 'expense') = 'income' then
+      select c.name into v_cat from public.categories c
+       where c.ledger_id = v_lid and c.kind = 'income' order by c.sort, c.created_at limit 1;
     end if;
     if v_cat is null then
       select c.name into v_cat from public.categories c
@@ -126,7 +130,11 @@ begin
 
         insert into public.records (user_id, ledger_id, category, sub, amount, note, date, kind, favorite, rating)
         values (b.user_id, v_lid, v_cat, v_sub, b.preset_amount,
-                '周期性账单：' || b.name || '（自动扣款）', v_occ::text, 'expense', false, 0)
+                case when coalesce(b.kind, 'expense') = 'income'
+                     then '周期性收入：' || b.name || '（自动入账）'
+                     else '周期性账单：' || b.name || '（自动扣款）' end,
+                v_occ::text, case when coalesce(b.kind, 'expense') = 'income' then 'income' else 'expense' end,
+                false, 0)
         returning id into v_rid;
 
         update public.bills set paid_record_id = v_rid where id = b.id;
