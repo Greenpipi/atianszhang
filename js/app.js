@@ -3784,6 +3784,10 @@ const App = {
       document.removeEventListener('selectionchange', this._reviewSelHandler);
       this._reviewSelHandler = null;
     }
+    if (this._reviewPopHandler) {
+      document.removeEventListener('click', this._reviewPopHandler);
+      this._reviewPopHandler = null;
+    }
     const scopeLedgerId = st.scope === 'all' ? null : this.state.currentLedgerId;
     const recs = this.state.records.filter(r => (!scopeLedgerId || r.ledger_id === scopeLedgerId));
     const kindOfRec = r => r.kind || (scopeLedgerId ? this.kindOf(scopeLedgerId, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
@@ -4109,17 +4113,34 @@ const App = {
     const b = (cmd, label, title) => `<button type="button" class="rt-btn" data-rcmd="${cmd}" title="${title}">${label}</button>`;
     const svg = inner => `<svg viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round">${inner}</svg>`;
     const ico = (cmd, inner, title) => `<button type="button" class="rt-btn" data-rcmd="${cmd}" title="${title}">${svg(inner)}</button>`;
+    const sizes = [12, 14, 16, 18, 20, 24];
+    const colors = ['#3F3A33', '#8A6230', '#B08D57', '#C0553B', '#5C7050', '#3E6B8A', '#7A6E8A', '#8C8C8C'];
     return `<div class="review-toolbar" id="review-toolbar">
       ${b('bold', '<b>B</b>', '加粗')}
       ${b('italic', '<i>I</i>', '斜体')}
       ${b('underline', '<u>U</u>', '下划线')}
       ${b('strikeThrough', '<s>S</s>', '删除线')}
       <span class="rt-sep"></span>
-      <button type="button" class="rt-btn" data-rblock="h3" title="小标题"><b>H</b></button>
+      <button type="button" class="rt-btn" data-rblock="h1" title="标题 1"><b>H1</b></button>
+      <button type="button" class="rt-btn" data-rblock="h2" title="标题 2"><b>H2</b></button>
+      <button type="button" class="rt-btn" data-rblock="h3" title="标题 3"><b>H3</b></button>
       <button type="button" class="rt-btn" data-rblock="blockquote" title="引用">${svg('<path d="M7 7h4v5H8c0 2-1 3-3 3v-2c1 0 2-1 2-3H7zM15 7h4v5h-3c0 2-1 3-3 3v-2c1 0 2-1 2-3h-2z"/>')}</button>
       ${ico('insertUnorderedList', '<path d="M9 6h11M9 12h11M9 18h11"/><circle cx="5" cy="6" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="12" r="1.4" fill="currentColor" stroke="none"/><circle cx="5" cy="18" r="1.4" fill="currentColor" stroke="none"/>', '无序列表')}
       ${b('insertOrderedList', '1.', '有序列表')}
       ${ico('hiliteColor', '<path d="m8 15 7-9 4 3-7 9z"/><path d="M6 15h6v3H6z"/><path d="M4 21h10"/>', '高亮')}
+      <span class="rt-sep"></span>
+      <div class="rt-pop-wrap">
+        <button type="button" class="rt-btn" data-rtoggle="size" title="字号">Aa</button>
+        <div class="rt-pop" data-rpop="size">
+          <div class="rt-size-grid">${sizes.map(s => `<button type="button" class="rt-size-opt" data-rsize="${s}px">${s}</button>`).join('')}</div>
+        </div>
+      </div>
+      <div class="rt-pop-wrap">
+        <button type="button" class="rt-btn rt-color-btn" data-rtoggle="color" title="文字颜色"><b>A</b><span class="rt-color-bar"></span></button>
+        <div class="rt-pop" data-rpop="color">
+          <div class="rt-colors">${colors.map(c => `<button type="button" class="rt-swatch" data-rcolor="${c}" title="${c}" style="background:${c}"></button>`).join('')}</div>
+        </div>
+      </div>
       <span class="rt-sep"></span>
       ${ico('undo', '<path d="M9 7 5 11l4 4"/><path d="M5 11h9a5 5 0 0 1 0 10h-2"/>', '撤销')}
       ${ico('redo', '<path d="m15 7 4 4-4 4"/><path d="M19 11h-9a5 5 0 0 0 0 10h2"/>', '重做')}
@@ -4161,7 +4182,7 @@ const App = {
   _sanitizeReviewHTML(html) {
     const box = document.createElement('div');
     box.innerHTML = html || '';
-    const allowed = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'UL', 'OL', 'LI', 'H3', 'H4', 'BLOCKQUOTE', 'MARK', 'SPAN']);
+    const allowed = new Set(['B', 'STRONG', 'I', 'EM', 'U', 'S', 'STRIKE', 'BR', 'P', 'DIV', 'UL', 'OL', 'LI', 'H1', 'H2', 'H3', 'H4', 'BLOCKQUOTE', 'MARK', 'SPAN']);
     const drop = new Set(['SCRIPT', 'STYLE', 'IFRAME', 'OBJECT', 'EMBED', 'LINK', 'META', 'IMG', 'VIDEO', 'AUDIO']);
     const walk = node => {
       [...node.children].forEach(el => {
@@ -4171,9 +4192,11 @@ const App = {
         [...el.attributes].forEach(a => {
           if (a.name === 'class' && el.tagName === 'SPAN' && /review-mention/.test(a.value)) return;
           if (a.name === 'style' && (el.tagName === 'SPAN' || el.tagName === 'MARK')) {
-            const bg = el.style.backgroundColor;
+            const bg = el.style.backgroundColor, color = el.style.color, fs = el.style.fontSize;
             el.removeAttribute('style');
             if (bg && /^(rgb|#|hsl)/i.test(bg)) el.style.backgroundColor = bg;
+            if (color && /^(rgb|#|hsl)/i.test(color)) el.style.color = color;
+            if (fs && /^\d{1,3}(\.\d+)?(px|em|rem|%)$/i.test(fs)) el.style.fontSize = fs;
             return;
           }
           el.removeAttribute(a.name);
@@ -4194,6 +4217,7 @@ const App = {
     const toolbar = el.querySelector('#review-toolbar');
     if (!editor || !toolbar) return;
     if (this._reviewSelHandler) { document.removeEventListener('selectionchange', this._reviewSelHandler); this._reviewSelHandler = null; }
+    if (this._reviewPopHandler) { document.removeEventListener('click', this._reviewPopHandler); this._reviewPopHandler = null; }
     clearTimeout(this._reviewTimer);
     this._reviewTimer = null;
 
@@ -4220,16 +4244,34 @@ const App = {
       const text = (e.clipboardData || window.clipboardData).getData('text/plain');
       document.execCommand('insertText', false, text);
     });
+    editor.addEventListener('keydown', e => {
+      if (e.key !== 'Enter' || e.shiftKey) return;
+      const sel = window.getSelection();
+      const node = sel && sel.anchorNode;
+      const host = node && (node.nodeType === 1 ? node : node.parentElement);
+      const block = host && host.closest ? host.closest('h1,h2,h3,blockquote') : null;
+      if (!block) return;
+      setTimeout(() => {
+        const s = window.getSelection();
+        const n = s && s.anchorNode;
+        const h = n && (n.nodeType === 1 ? n : n.parentElement);
+        const nb = h && h.closest ? h.closest('h1,h2,h3,blockquote') : null;
+        if (nb) document.execCommand('formatBlock', false, 'p');
+      }, 0);
+    });
 
     toolbar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
-    toolbar.querySelectorAll('button').forEach(btn => {
+    const restoreRange = () => {
+      editor.focus();
+      if (this._reviewRange) {
+        const sel = window.getSelection();
+        sel.removeAllRanges();
+        sel.addRange(this._reviewRange);
+      }
+    };
+    toolbar.querySelectorAll('.rt-btn[data-rcmd], .rt-btn[data-rblock], .rt-btn[data-rclear]').forEach(btn => {
       btn.onclick = () => {
-        editor.focus();
-        if (this._reviewRange) {
-          const sel = window.getSelection();
-          sel.removeAllRanges();
-          sel.addRange(this._reviewRange);
-        }
+        restoreRange();
         if (btn.dataset.rclear) {
           document.execCommand('removeFormat', false, null);
           document.execCommand('formatBlock', false, 'p');
@@ -4242,6 +4284,36 @@ const App = {
         syncToolbar();
       };
     });
+    toolbar.querySelectorAll('[data-rtoggle]').forEach(btn => {
+      btn.onclick = () => {
+        const wrap = btn.closest('.rt-pop-wrap');
+        const pop = wrap && wrap.querySelector('.rt-pop');
+        if (!pop) return;
+        const open = pop.classList.contains('open');
+        toolbar.querySelectorAll('.rt-pop.open').forEach(p => p.classList.remove('open'));
+        if (!open) pop.classList.add('open');
+      };
+    });
+    toolbar.querySelectorAll('[data-rsize]').forEach(btn => {
+      btn.onclick = () => {
+        restoreRange();
+        this._reviewApplyInlineStyle('fontSize', btn.dataset.rsize);
+        const pop = btn.closest('.rt-pop'); if (pop) pop.classList.remove('open');
+        this._reviewScheduleSave(editor);
+      };
+    });
+    toolbar.querySelectorAll('[data-rcolor]').forEach(btn => {
+      btn.onclick = () => {
+        restoreRange();
+        this._reviewApplyInlineStyle('color', btn.dataset.rcolor);
+        const pop = btn.closest('.rt-pop'); if (pop) pop.classList.remove('open');
+        this._reviewScheduleSave(editor);
+      };
+    });
+    this._reviewPopHandler = e => {
+      if (!e.target.closest('.rt-pop-wrap')) toolbar.querySelectorAll('.rt-pop.open').forEach(p => p.classList.remove('open'));
+    };
+    document.addEventListener('click', this._reviewPopHandler);
 
     const list = el.querySelector('#review-expense-list');
     if (list) {
@@ -4356,6 +4428,29 @@ const App = {
       });
     }
     this._reviewScheduleSave(document.getElementById('review-editor'));
+  },
+  _reviewApplyInlineStyle(prop, value) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    const span = document.createElement('span');
+    if (prop === 'fontSize') span.style.fontSize = value;
+    else if (prop === 'color') span.style.color = value;
+    else return;
+    try {
+      if (range.collapsed) {
+        span.appendChild(document.createTextNode('\u200b'));
+        range.insertNode(span);
+      } else {
+        try { range.surroundContents(span); }
+        catch (e) { span.appendChild(range.extractContents()); range.insertNode(span); }
+      }
+    } catch (e) { return; }
+    sel.removeAllRanges();
+    const r = document.createRange();
+    r.selectNodeContents(span);
+    sel.addRange(r);
+    this._reviewRange = r.cloneRange();
   },
 
   /* ---------- 账户盘点 ---------- */
