@@ -426,10 +426,12 @@ const ReviewBlocks = (function () {
     }
     function updateFloat() {
       const sel = window.getSelection();
-      const inside = sel && sel.rangeCount && host.contains(sel.anchorNode) && !sel.isCollapsed;
-      if (!inside) { float.classList.remove('show'); return; }
-      const body = blockOf(sel.anchorNode);
-      if (!body || body.dataset.type === 'tag') { float.classList.remove('show'); return; }
+      if (!sel || !sel.rangeCount || sel.isCollapsed || !host.contains(sel.anchorNode)) {
+        float.classList.remove('show');
+        return;
+      }
+      const blk = blockOf(sel.anchorNode);
+      if (blk && blk.dataset.type === 'tag') { float.classList.remove('show'); return; }
       const rect = sel.getRangeAt(0).getBoundingClientRect();
       if (!rect || (!rect.width && !rect.height)) { float.classList.remove('show'); return; }
       float.classList.add('show');
@@ -461,6 +463,15 @@ const ReviewBlocks = (function () {
     titleEl.addEventListener('paste', e => {
       e.preventDefault();
       document.execCommand('insertText', false, (e.clipboardData || window.clipboardData).getData('text/plain'));
+    });
+    /* 编辑器内选中文字时，屏蔽系统自带的文字服务菜单（它会盖住我们的浮动格式条）；
+       光标未选中时保留原生菜单，方便粘贴 */
+    host.addEventListener('contextmenu', e => {
+      const sel = window.getSelection();
+      if (sel && sel.rangeCount && !sel.isCollapsed && host.contains(sel.anchorNode)) {
+        e.preventDefault();
+        updateFloat();
+      }
     });
 
     /* ---------- 事件：块容器（委托） ---------- */
@@ -771,6 +782,9 @@ const ReviewBlocks = (function () {
 
     const selHandler = () => updateFloat();
     document.addEventListener('selectionchange', selHandler);
+    // 兜底：双击/拖拽选完字的鼠标抬起、键盘 Shift+方向键选择，都刷新一次浮动条
+    host.addEventListener('mouseup', () => setTimeout(updateFloat, 0));
+    host.addEventListener('keyup', () => updateFloat());
 
     render();
     syncModel();

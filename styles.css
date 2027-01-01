@@ -3136,6 +3136,12 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .review-board-body{display:grid;grid-template-columns:minmax(0,1fr) 330px;gap:16px;align-items:stretch}
 .review-editor-wrap{border:1px solid var(--line);border-radius:12px;overflow:visible;background:#fff;min-width:0;height:560px;display:flex;flex-direction:column}
 .review-toolbar{display:flex;flex-wrap:wrap;align-items:center;gap:3px;padding:7px 8px;background:#FAF7F0;border-bottom:1px solid var(--line);border-radius:11px 11px 0 0;position:relative;z-index:3}
+/* 选中文字后的浮动格式条（跟随选区定位，脱离文档流） */
+.rt-float{position:fixed;z-index:120;display:none;width:max-content;max-width:calc(100vw - 16px)}
+.rt-float.show{display:block}
+.rt-float .review-toolbar{border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(63,58,51,.16);background:#fff;padding:5px 6px;border-bottom:1px solid var(--line)}
+/* 贴近视口底部时弹层朝上展开，避免被裁掉 */
+.rt-float .review-toolbar.pop-up .rt-pop{top:auto;bottom:calc(100% + 6px)}
 .rt-btn{width:30px;height:28px;border:1px solid transparent;border-radius:7px;background:transparent;color:var(--text);font-family:inherit;font-size:13px;font-weight:600;cursor:pointer;display:flex;align-items:center;justify-content:center;padding:0;transition:background .15s,border-color .15s,color .15s}
 .rt-btn:hover{background:#fff;border-color:var(--line)}
 .rt-btn.on{background:var(--primary-soft);border-color:#E0D3BA;color:var(--primary)}
