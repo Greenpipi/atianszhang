@@ -871,7 +871,7 @@ const App = {
   },
 
   route() {
-    if (this.state.route === 'stats' && this.routeKey() !== 'stats') this._flushReviewSave();
+    if (this.state.route === 'stats' && this.routeKey() !== 'stats') { this._flushReviewSave(); this._cleanupReviewUI(); }
     this.state.route = this.routeKey();
     document.getElementById('page-title').textContent = ROUTE_NAMES[this.state.route];
     document.getElementById('app-view').dataset.route = this.state.route;
@@ -3780,14 +3780,7 @@ const App = {
     const st = this.state.stats;
     if (!st.tab) st.tab = 'analysis';
     this._flushReviewSave();
-    if (this._reviewSelHandler) {
-      document.removeEventListener('selectionchange', this._reviewSelHandler);
-      this._reviewSelHandler = null;
-    }
-    if (this._reviewPopHandler) {
-      document.removeEventListener('click', this._reviewPopHandler);
-      this._reviewPopHandler = null;
-    }
+    this._cleanupReviewUI();
     const scopeLedgerId = st.scope === 'all' ? null : this.state.currentLedgerId;
     const recs = this.state.records.filter(r => (!scopeLedgerId || r.ledger_id === scopeLedgerId));
     const kindOfRec = r => r.kind || (scopeLedgerId ? this.kindOf(scopeLedgerId, r.category) : (this.catByName(r.ledger_id, r.category) || {}).kind || 'expense');
@@ -4115,7 +4108,7 @@ const App = {
     const ico = (cmd, inner, title) => `<button type="button" class="rt-btn" data-rcmd="${cmd}" title="${title}">${svg(inner)}</button>`;
     const sizes = [12, 14, 16, 18, 20, 24];
     const colors = ['#3F3A33', '#8A6230', '#B08D57', '#C0553B', '#5C7050', '#3E6B8A', '#7A6E8A', '#8C8C8C'];
-    return `<div class="review-toolbar" id="review-toolbar">
+    return `<div class="review-toolbar">
       ${b('bold', '<b>B</b>', '加粗')}
       ${b('italic', '<i>I</i>', '斜体')}
       ${b('underline', '<u>U</u>', '下划线')}
@@ -4151,7 +4144,7 @@ const App = {
     const isMonth = st.period === 'month';
     const review = this._reviewOf(st);
     const hi = this._reviewHighlights(review);
-    const content = this._sanitizeReviewHTML(review ? review.content : '');
+    const content = this._normalizeReviewHTML(review ? review.content : '');
     const sorted = expenseRecs.slice().sort((a, b) => (Number(b.amount) || 0) - (Number(a.amount) || 0));
     const shown = sorted.slice(0, 120);
     const rows = shown.map(r => this._reviewEvidenceRowHTML(r, hi)).join('');
@@ -4166,9 +4159,8 @@ const App = {
       ${Store.reviewsMissing ? '<div class="review-missing">云端暂时无法保存复盘，内容已先保存在本浏览器，网络或表权限恢复后会自动补传。</div>' : ''}
       <div class="review-board-body">
         <div class="review-editor-wrap">
-          ${this._reviewToolbarHTML()}
-          <div class="review-editor" id="review-editor" contenteditable="true" spellcheck="false" data-placeholder="${isMonth ? '写下这个月的消费心得，可以从右侧插入支出…' : '写下这一年的消费心得，可以从右侧插入支出…'}">${content}</div>
-          <div class="review-editor-foot">支持加粗、斜体、列表、引用、高亮 · 内容自动保存</div>
+          <div class="review-editor notion-editor" id="review-editor" contenteditable="true" spellcheck="false" data-placeholder="${isMonth ? '写下这个月的消费心得，输入 / 打开块菜单…' : '写下这一年的消费心得，输入 / 打开块菜单…'}">${content}</div>
+          <div class="review-editor-foot">输入 / 打开块菜单 · 选中文字设置格式 · 自动保存</div>
         </div>
         <aside class="review-evidence">
           <div class="re-head"><span>本期支出素材</span><em>${expenseRecs.length} 笔${sorted.length > shown.length ? ' · 按金额取前 ' + shown.length + ' 笔' : ''}</em></div>
@@ -4177,7 +4169,112 @@ const App = {
           <div class="re-list" id="review-expense-list">${rows || '<div class="re-empty">本期暂无支出记录</div>'}</div>
         </aside>
       </div>
+      <div class="rt-float" id="review-toolbar">${this._reviewToolbarHTML()}</div>
+      <div class="rblock-gutter" id="rblock-gutter">
+        <button type="button" data-rg-add title="在下方添加块">＋</button>
+        <button type="button" data-rg-menu title="块类型">⋮</button>
+      </div>
     </div>`;
+  },
+  _normalizeReviewHTML(html) {
+    const box = document.createElement('div');
+    box.innerHTML = this._sanitizeReviewHTML(html || '');
+    if (box.querySelector(':scope > .rblock')) return box.innerHTML;
+    const out = [];
+    const push = (type, inner) => {
+      const body = inner && inner.trim() ? inner : '<br>';
+      out.push(`<div class="rblock" data-type="${type}">${body}</div>`);
+    };
+    [...box.childNodes].forEach(node => {
+      if (node.nodeType === 3) { if (node.textContent.trim()) push('text', esc(node.textContent)); return; }
+      if (node.nodeType !== 1) return;
+      const tag = node.tagName;
+      if (tag === 'H1') push('h1', node.innerHTML);
+      else if (tag === 'H2') push('h2', node.innerHTML);
+      else if (tag === 'H3' || tag === 'H4') push('h3', node.innerHTML);
+      else if (tag === 'BLOCKQUOTE') push('quote', node.innerHTML);
+      else if (tag === 'UL') [...node.children].forEach(li => push('bullet', li.innerHTML));
+      else if (tag === 'OL') [...node.children].forEach(li => push('number', li.innerHTML));
+      else if (tag === 'DIV' || tag === 'P') push('text', node.innerHTML);
+      else if (tag !== 'BR') push('text', node.outerHTML);
+    });
+    return out.join('') || '<div class="rblock" data-type="text"><br></div>';
+  },
+  _reviewNewBlock(type, html) {
+    const d = document.createElement('div');
+    d.className = 'rblock';
+    d.dataset.type = type || 'text';
+    d.innerHTML = html && html.trim() ? html : '<br>';
+    return d;
+  },
+  _reviewBlockAtCaret(editor) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return null;
+    const node = sel.anchorNode;
+    if (!node) return null;
+    const el = node.nodeType === 1 ? node : node.parentElement;
+    const block = el && el.closest ? el.closest('.rblock') : null;
+    return block && editor.contains(block) ? block : null;
+  },
+  _reviewPlaceCaret(block, atEnd) {
+    const r = document.createRange();
+    r.selectNodeContents(block);
+    r.collapse(!atEnd);
+    const s = window.getSelection();
+    s.removeAllRanges();
+    s.addRange(r);
+  },
+  _reviewRenumber(editor) {
+    let n = 0;
+    [...editor.children].forEach(b => {
+      if (!b.classList || !b.classList.contains('rblock')) return;
+      if (b.dataset.type === 'number') { n++; b.dataset.num = String(n); }
+      else n = 0;
+    });
+  },
+  _reviewUpdateEmpty(editor) {
+    const txt = (editor.textContent || '').replace(/\u200b/g, '').trim();
+    editor.classList.toggle('is-empty', !txt);
+  },
+  _reviewEnsureBlocks(editor) {
+    if (![...editor.children].some(el => el.classList.contains('rblock'))) {
+      editor.innerHTML = '';
+      editor.appendChild(this._reviewNewBlock('text'));
+    }
+    [...editor.childNodes].forEach(node => {
+      if (node.nodeType === 1 && node.classList && node.classList.contains('rblock')) return;
+      if (node.nodeType === 3 && !node.textContent.trim()) { node.remove(); return; }
+      const b = this._reviewNewBlock('text');
+      const next = node.nextSibling;
+      b.appendChild(node);
+      editor.insertBefore(b, next);
+    });
+    [...editor.children].forEach(b => {
+      if (!b.innerHTML || !b.innerHTML.trim()) b.innerHTML = '<br>';
+    });
+    this._reviewRenumber(editor);
+    this._reviewUpdateEmpty(editor);
+  },
+  _reviewSetBlockType(block, type) {
+    block.dataset.type = type;
+    if (type !== 'number') { delete block.dataset.num; }
+  },
+  _reviewSplitBlock(block, newType) {
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount) return;
+    const range = sel.getRangeAt(0);
+    if (!range.collapsed) range.deleteContents();
+    const after = range.cloneRange();
+    after.selectNodeContents(block);
+    after.setStart(range.endContainer, range.endOffset);
+    const frag = after.extractContents();
+    const nb = this._reviewNewBlock(newType);
+    nb.innerHTML = '';
+    nb.appendChild(frag);
+    if (!nb.innerHTML.trim()) nb.innerHTML = '<br>';
+    if (!block.innerHTML.trim()) block.innerHTML = '<br>';
+    block.after(nb);
+    this._reviewPlaceCaret(nb, false);
   },
   _sanitizeReviewHTML(html) {
     const box = document.createElement('div');
@@ -4190,6 +4287,11 @@ const App = {
         walk(el);
         if (!allowed.has(el.tagName)) { el.replaceWith(...el.childNodes); return; }
         [...el.attributes].forEach(a => {
+          if (a.name === 'class' && el.tagName === 'DIV' && /(^|\s)rblock(\s|$)/.test(a.value)) {
+            el.setAttribute('class', 'rblock');
+            return;
+          }
+          if (a.name === 'data-type' && el.tagName === 'DIV' && ['text', 'h1', 'h2', 'h3', 'bullet', 'number', 'quote'].includes(a.value)) return;
           if (a.name === 'class' && el.tagName === 'SPAN' && /review-mention/.test(a.value)) return;
           if (a.name === 'style' && (el.tagName === 'SPAN' || el.tagName === 'MARK')) {
             const bg = el.style.backgroundColor, color = el.style.color, fs = el.style.fontSize;
@@ -4206,6 +4308,110 @@ const App = {
     walk(box);
     return box.innerHTML;
   },
+  _reviewMenuOptions() {
+    return [
+      { type: 'text', label: '正文', icon: 'T' },
+      { type: 'h1', label: '标题 1', icon: 'H1' },
+      { type: 'h2', label: '标题 2', icon: 'H2' },
+      { type: 'h3', label: '标题 3', icon: 'H3' },
+      { type: 'bullet', label: '无序列表', icon: '•' },
+      { type: 'number', label: '有序列表', icon: '1.' },
+      { type: 'quote', label: '引用', icon: '❝' }
+    ];
+  },
+  _reviewRenderMenu() {
+    const st = this._reviewMenuState, menu = this._reviewMenuEl;
+    if (!st || !st.open || !menu || !st.block) return;
+    const q = (st.query || '').trim().toLowerCase();
+    const opts = this._reviewMenuOptions().filter(o => !q || o.label.toLowerCase().includes(q));
+    st.options = opts;
+    if (st.active >= opts.length) st.active = Math.max(0, opts.length - 1);
+    menu.innerHTML = opts.length
+      ? `<div class="rblock-menu-title">${st.mode === 'block' ? '转换为' : '插入块'}</div>` +
+        opts.map((o, i) => `<button type="button" class="rblock-menu-item${i === st.active ? ' on' : ''}" data-rmenu-type="${o.type}"><span class="rm-ico">${o.icon}</span><span>${o.label}</span></button>`).join('')
+      : '<div class="rblock-menu-empty">没有匹配的块</div>';
+    menu.classList.add('show');
+    const rect = st.block.getBoundingClientRect();
+    const mw = menu.offsetWidth, mh = menu.offsetHeight;
+    let left = rect.left + 8, top = rect.bottom + 6;
+    if (left + mw > window.innerWidth - 8) left = window.innerWidth - mw - 8;
+    if (top + mh > window.innerHeight - 8) top = Math.max(8, rect.top - mh - 6);
+    menu.style.left = Math.max(8, left) + 'px';
+    menu.style.top = Math.max(8, top) + 'px';
+  },
+  _reviewOpenMenu(block, mode) {
+    const st = this._reviewMenuState;
+    if (!st) return;
+    st.open = true; st.mode = mode || 'slash'; st.block = block; st.query = ''; st.active = 0;
+    this._reviewRenderMenu();
+  },
+  _reviewOpenSlash(block, query) {
+    const st = this._reviewMenuState;
+    if (!st) return;
+    st.open = true; st.mode = 'slash'; st.block = block; st.query = query || ''; st.active = 0;
+    this._reviewRenderMenu();
+  },
+  _reviewCloseMenu() {
+    const st = this._reviewMenuState;
+    if (st) { st.open = false; st.block = null; st.options = []; }
+    if (this._reviewMenuEl) this._reviewMenuEl.classList.remove('show');
+  },
+  _reviewApplyMenu(type) {
+    const st = this._reviewMenuState;
+    if (!st || !st.open || !st.block) return;
+    const block = st.block;
+    if (st.mode === 'slash') block.innerHTML = '<br>';
+    this._reviewSetBlockType(block, type);
+    const editor = document.getElementById('review-editor');
+    this._reviewCloseMenu();
+    if (editor) {
+      editor.focus();
+      this._reviewPlaceCaret(block, true);
+      this._reviewRenumber(editor);
+      this._reviewUpdateEmpty(editor);
+      this._reviewScheduleSave(editor);
+    }
+  },
+  _reviewUpdateFloat() {
+    const editor = document.getElementById('review-editor');
+    const tb = document.getElementById('review-toolbar');
+    if (!editor || !tb) return;
+    const sel = window.getSelection();
+    if (!sel || !sel.rangeCount || sel.isCollapsed || !editor.contains(sel.anchorNode)) {
+      tb.classList.remove('show');
+      return;
+    }
+    const rect = sel.getRangeAt(0).getBoundingClientRect();
+    if (!rect || (!rect.width && !rect.height)) { tb.classList.remove('show'); return; }
+    tb.classList.add('show');
+    const w = tb.offsetWidth, h = tb.offsetHeight;
+    let left = rect.left + rect.width / 2 - w / 2;
+    let top = rect.top - h - 8;
+    if (top < 8) top = rect.bottom + 8;
+    left = Math.max(8, Math.min(window.innerWidth - w - 8, left));
+    top = Math.max(8, Math.min(window.innerHeight - h - 8, top));
+    tb.style.left = left + 'px';
+    tb.style.top = top + 'px';
+    const inner = tb.querySelector('.review-toolbar');
+    if (inner) inner.classList.toggle('pop-up', top + h > window.innerHeight - 210);
+  },
+  /* 离开白板：把绑定在 document/window 上的事件和浮动菜单一并清掉，避免重复绑定与内存泄漏 */
+  _cleanupReviewUI() {
+    if (this._reviewSelHandler) { document.removeEventListener('selectionchange', this._reviewSelHandler); this._reviewSelHandler = null; }
+    if (this._reviewPopHandler) { document.removeEventListener('click', this._reviewPopHandler); this._reviewPopHandler = null; }
+    if (this._reviewMenuDoc) { document.removeEventListener('click', this._reviewMenuDoc); this._reviewMenuDoc = null; }
+    if (this._reviewFloatHandler) {
+      window.removeEventListener('scroll', this._reviewFloatHandler, true);
+      window.removeEventListener('resize', this._reviewFloatHandler);
+      this._reviewFloatHandler = null;
+    }
+    if (this._reviewGutterScroll) { window.removeEventListener('scroll', this._reviewGutterScroll, true); this._reviewGutterScroll = null; }
+    if (this._reviewMenuEl) { this._reviewMenuEl.remove(); this._reviewMenuEl = null; }
+    this._reviewMenuState = null;
+    clearTimeout(this._reviewTimer);
+    this._reviewTimer = null;
+  },
+
   _bindReviewBoard(el, expenseRecs) {
     const st = this.state.stats;
     this._reviewExpenses = expenseRecs || [];
@@ -4216,10 +4422,23 @@ const App = {
     const editor = el.querySelector('#review-editor');
     const toolbar = el.querySelector('#review-toolbar');
     if (!editor || !toolbar) return;
-    if (this._reviewSelHandler) { document.removeEventListener('selectionchange', this._reviewSelHandler); this._reviewSelHandler = null; }
-    if (this._reviewPopHandler) { document.removeEventListener('click', this._reviewPopHandler); this._reviewPopHandler = null; }
-    clearTimeout(this._reviewTimer);
-    this._reviewTimer = null;
+    this._cleanupReviewUI();
+
+    this._reviewEnsureBlocks(editor);
+    const menu = document.createElement('div');
+    menu.className = 'rblock-menu';
+    menu.id = 'rblock-menu';
+    document.body.appendChild(menu);
+    this._reviewMenuEl = menu;
+    this._reviewMenuState = { open: false, mode: 'slash', block: null, query: '', active: 0, options: [] };
+    menu.addEventListener('click', e => {
+      const b = e.target.closest('[data-rmenu-type]');
+      if (b) this._reviewApplyMenu(b.dataset.rmenuType);
+    });
+    this._reviewMenuDoc = e => {
+      if (!e.target.closest('#rblock-menu') && !e.target.closest('#rblock-gutter')) this._reviewCloseMenu();
+    };
+    document.addEventListener('click', this._reviewMenuDoc);
 
     const saveRange = () => {
       const sel = window.getSelection();
@@ -4231,34 +4450,143 @@ const App = {
         if (b) b.classList.toggle('on', document.queryCommandState(cmd));
       });
     };
-    this._reviewSelHandler = () => { saveRange(); syncToolbar(); };
+    this._reviewSelHandler = () => { saveRange(); syncToolbar(); this._reviewUpdateFloat(); };
     document.addEventListener('selectionchange', this._reviewSelHandler);
+    this._reviewFloatHandler = () => this._reviewUpdateFloat();
+    window.addEventListener('scroll', this._reviewFloatHandler, true);
+    window.addEventListener('resize', this._reviewFloatHandler);
+    this._reviewGutterScroll = () => { const g = el.querySelector('#rblock-gutter'); if (g) g.classList.remove('show'); };
+    window.addEventListener('scroll', this._reviewGutterScroll, true);
 
-    editor.addEventListener('keyup', saveRange);
-    editor.addEventListener('mouseup', saveRange);
+    editor.addEventListener('keyup', () => { saveRange(); this._reviewUpdateFloat(); });
+    editor.addEventListener('mouseup', () => { saveRange(); this._reviewUpdateFloat(); });
     editor.addEventListener('focus', saveRange);
-    editor.addEventListener('input', () => this._reviewScheduleSave(editor));
     editor.addEventListener('blur', () => { this._flushReviewSave(); });
     editor.addEventListener('paste', e => {
       e.preventDefault();
       const text = (e.clipboardData || window.clipboardData).getData('text/plain');
       document.execCommand('insertText', false, text);
     });
-    editor.addEventListener('keydown', e => {
-      if (e.key !== 'Enter' || e.shiftKey) return;
-      const sel = window.getSelection();
-      const node = sel && sel.anchorNode;
-      const host = node && (node.nodeType === 1 ? node : node.parentElement);
-      const block = host && host.closest ? host.closest('h1,h2,h3,blockquote') : null;
-      if (!block) return;
-      setTimeout(() => {
-        const s = window.getSelection();
-        const n = s && s.anchorNode;
-        const h = n && (n.nodeType === 1 ? n : n.parentElement);
-        const nb = h && h.closest ? h.closest('h1,h2,h3,blockquote') : null;
-        if (nb) document.execCommand('formatBlock', false, 'p');
-      }, 0);
+    editor.addEventListener('input', () => {
+      const block = this._reviewBlockAtCaret(editor);
+      if (block) {
+        const t = block.textContent || '';
+        if (t.startsWith('/') && t.length <= 12) this._reviewOpenSlash(block, t.slice(1));
+        else {
+          const ms = this._reviewMenuState;
+          if (ms && ms.open && ms.mode === 'slash') this._reviewCloseMenu();
+        }
+      }
+      this._reviewRenumber(editor);
+      this._reviewUpdateEmpty(editor);
+      this._reviewScheduleSave(editor);
+      this._reviewUpdateFloat();
     });
+    editor.addEventListener('keydown', e => {
+      const ms = this._reviewMenuState;
+      if (ms && ms.open) {
+        if (e.key === 'ArrowDown' || e.key === 'ArrowUp') {
+          e.preventDefault();
+          if (!ms.options || !ms.options.length) return;
+          ms.active = (ms.active + (e.key === 'ArrowDown' ? 1 : -1) + ms.options.length) % ms.options.length;
+          this._reviewRenderMenu();
+          return;
+        }
+        if (e.key === 'Enter') {
+          e.preventDefault();
+          if (ms.options && ms.options[ms.active]) this._reviewApplyMenu(ms.options[ms.active].type);
+          return;
+        }
+        if (e.key === 'Escape') { e.preventDefault(); this._reviewCloseMenu(); return; }
+      }
+      const block = this._reviewBlockAtCaret(editor);
+      if (!block) return;
+      if (e.key === 'Enter' && !e.shiftKey) {
+        e.preventDefault();
+        const type = block.dataset.type || 'text';
+        if (type !== 'text' && !block.textContent.trim()) {
+          this._reviewSetBlockType(block, 'text');
+          block.innerHTML = '<br>';
+          this._reviewRenumber(editor);
+          this._reviewUpdateEmpty(editor);
+          this._reviewPlaceCaret(block, true);
+          this._reviewScheduleSave(editor);
+          return;
+        }
+        this._reviewSplitBlock(block, (type === 'bullet' || type === 'number') ? type : 'text');
+        this._reviewRenumber(editor);
+        this._reviewUpdateEmpty(editor);
+        this._reviewScheduleSave(editor);
+        return;
+      }
+      if (e.key === 'Backspace') {
+        const sel = window.getSelection();
+        if (!sel || !sel.rangeCount) return;
+        const range = sel.getRangeAt(0);
+        if (!range.collapsed) return;
+        const pre = range.cloneRange();
+        pre.selectNodeContents(block);
+        pre.setEnd(range.startContainer, range.startOffset);
+        if (pre.toString().replace(/\u200b/g, '').length) return;
+        const prev = block.previousElementSibling;
+        if (!prev || !prev.classList || !prev.classList.contains('rblock')) return;
+        e.preventDefault();
+        if (!block.textContent.trim()) block.remove();
+        else {
+          const html = block.innerHTML;
+          prev.innerHTML = (prev.innerHTML || '').replace(/<br\s*\/?>$/i, '') + html;
+          block.remove();
+        }
+        if (![...editor.children].some(b => b.classList && b.classList.contains('rblock'))) editor.appendChild(this._reviewNewBlock('text'));
+        this._reviewPlaceCaret(prev, true);
+        this._reviewRenumber(editor);
+        this._reviewUpdateEmpty(editor);
+        this._reviewScheduleSave(editor);
+      }
+    });
+
+    const gutter = el.querySelector('#rblock-gutter');
+    if (gutter) {
+      let hideTimer = null;
+      const showFor = block => {
+        const r = block.getBoundingClientRect();
+        gutter.style.left = Math.max(8, r.left - 34) + 'px';
+        gutter.style.top = (r.top + 2) + 'px';
+        gutter.classList.add('show');
+        this._reviewHoverBlock = block;
+      };
+      editor.addEventListener('mousemove', e => {
+        const b = e.target.closest ? e.target.closest('.rblock') : null;
+        if (b && editor.contains(b)) showFor(b);
+      });
+      editor.addEventListener('mouseleave', () => {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => { if (!gutter.matches(':hover')) gutter.classList.remove('show'); }, 200);
+      });
+      gutter.addEventListener('mouseenter', () => clearTimeout(hideTimer));
+      gutter.addEventListener('mouseleave', () => {
+        clearTimeout(hideTimer);
+        hideTimer = setTimeout(() => gutter.classList.remove('show'), 150);
+      });
+      const addBtn = gutter.querySelector('[data-rg-add]');
+      if (addBtn) addBtn.onclick = () => {
+        const cur = this._reviewHoverBlock;
+        if (!cur || !editor.contains(cur)) return;
+        const nb = this._reviewNewBlock('text');
+        cur.after(nb);
+        editor.focus();
+        this._reviewPlaceCaret(nb, false);
+        this._reviewRenumber(editor);
+        this._reviewUpdateEmpty(editor);
+        this._reviewScheduleSave(editor);
+        gutter.classList.remove('show');
+      };
+      const menuBtn = gutter.querySelector('[data-rg-menu]');
+      if (menuBtn) menuBtn.onclick = () => {
+        const cur = this._reviewHoverBlock;
+        if (cur && editor.contains(cur)) this._reviewOpenMenu(cur, 'block');
+      };
+    }
 
     toolbar.addEventListener('mousedown', e => { if (e.target.closest('button')) e.preventDefault(); });
     const restoreRange = () => {
@@ -4274,14 +4602,20 @@ const App = {
         restoreRange();
         if (btn.dataset.rclear) {
           document.execCommand('removeFormat', false, null);
-          document.execCommand('formatBlock', false, 'p');
         } else if (btn.dataset.rblock) {
-          document.execCommand('formatBlock', false, btn.dataset.rblock);
+          const block = this._reviewBlockAtCaret(editor);
+          if (block) {
+            const type = btn.dataset.rblock === 'blockquote' ? 'quote' : btn.dataset.rblock;
+            this._reviewSetBlockType(block, type);
+            this._reviewRenumber(editor);
+            this._reviewUpdateEmpty(editor);
+          }
         } else if (btn.dataset.rcmd) {
           document.execCommand(btn.dataset.rcmd, false, btn.dataset.rcmd === 'hiliteColor' ? '#F6E7C6' : null);
         }
         this._reviewScheduleSave(editor);
         syncToolbar();
+        this._reviewUpdateFloat();
       };
     });
     toolbar.querySelectorAll('[data-rtoggle]').forEach(btn => {
@@ -4300,6 +4634,7 @@ const App = {
         this._reviewApplyInlineStyle('fontSize', btn.dataset.rsize);
         const pop = btn.closest('.rt-pop'); if (pop) pop.classList.remove('open');
         this._reviewScheduleSave(editor);
+        this._reviewUpdateFloat();
       };
     });
     toolbar.querySelectorAll('[data-rcolor]').forEach(btn => {
@@ -4308,6 +4643,7 @@ const App = {
         this._reviewApplyInlineStyle('color', btn.dataset.rcolor);
         const pop = btn.closest('.rt-pop'); if (pop) pop.classList.remove('open');
         this._reviewScheduleSave(editor);
+        this._reviewUpdateFloat();
       };
     });
     this._reviewPopHandler = e => {
@@ -4342,6 +4678,7 @@ const App = {
       });
     }
   },
+
   _reviewScheduleSave(editor) {
     this._reviewDirty = true;
     const stateEl = document.getElementById('review-save-state');

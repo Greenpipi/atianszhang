@@ -3199,3 +3199,35 @@ input[type=number]::-webkit-inner-spin-button{-webkit-appearance:none;margin:0}
 .rt-swatch:hover{outline:2px solid #E0D3BA;outline-offset:1px}
 .rt-color-btn{position:relative}
 .rt-color-bar{position:absolute;left:8px;right:8px;bottom:5px;height:3px;border-radius:2px;background:#8A6230}
+/* ============ Notion 式块编辑 ============ */
+.notion-editor{position:relative;padding:22px 28px 36px 46px}
+.notion-editor.is-empty:before{content:attr(data-placeholder);position:absolute;left:46px;top:22px;color:#B6AC9C;font-size:14px;line-height:1.9;pointer-events:none}
+.notion-editor .rblock{position:relative;min-height:1.9em;padding:2px 0;margin:1px 0;line-height:1.9;outline:none;white-space:pre-wrap;word-break:break-word}
+.notion-editor .rblock[data-type="h1"]{font-size:24px;line-height:1.35;font-weight:800;margin:18px 0 6px;letter-spacing:-.01em}
+.notion-editor .rblock[data-type="h2"]{font-size:20px;line-height:1.4;font-weight:800;margin:15px 0 5px}
+.notion-editor .rblock[data-type="h3"]{font-size:16.5px;line-height:1.5;font-weight:800;margin:12px 0 4px}
+.notion-editor .rblock[data-type="bullet"],.notion-editor .rblock[data-type="number"]{padding-left:6px}
+.notion-editor .rblock[data-type="bullet"]:before{content:"•";position:absolute;left:-18px;top:0;color:var(--primary);font-weight:700}
+.notion-editor .rblock[data-type="number"]:before{content:attr(data-num) ".";position:absolute;left:-27px;top:0;color:var(--muted);font-variant-numeric:tabular-nums;font-size:13px}
+.notion-editor .rblock[data-type="quote"]{border-left:3px solid var(--primary);padding:4px 0 4px 14px;margin:8px 0;color:var(--muted);font-style:italic;background:#FAF7F0;border-radius:0 8px 8px 0}
+.rt-float{position:fixed;z-index:80;display:none;max-width:calc(100vw - 16px)}
+.rt-float.show{display:block}
+.rt-float .review-toolbar{border:1px solid var(--line);border-radius:10px;box-shadow:0 10px 30px rgba(63,58,51,.16);background:#fff;padding:6px}
+/* 浮动条贴近视口底部时弹层朝上展开，避免被裁掉 */
+.rt-float .review-toolbar.pop-up .rt-pop{top:auto;bottom:calc(100% + 6px)}
+.rblock-gutter{position:fixed;z-index:70;display:none;flex-direction:column;gap:2px}
+.rblock-gutter.show{display:flex}
+.rblock-gutter button{width:24px;height:24px;border:1px solid transparent;border-radius:6px;background:transparent;color:#B6AC9C;font-size:14px;cursor:pointer;padding:0;line-height:1;font-family:inherit}
+.rblock-gutter button:hover{background:#fff;border-color:var(--line);color:var(--primary)}
+.rblock-menu{position:fixed;z-index:90;display:none;min-width:210px;max-width:260px;background:#fff;border:1px solid var(--line);border-radius:10px;box-shadow:0 14px 38px rgba(63,58,51,.18);padding:6px}
+.rblock-menu.show{display:block}
+.rblock-menu-title{font-size:10.5px;color:var(--muted);padding:4px 8px 6px;letter-spacing:.04em}
+.rblock-menu-item{display:flex;align-items:center;gap:9px;width:100%;height:34px;border:0;background:transparent;border-radius:7px;padding:0 8px;font-family:inherit;font-size:13px;color:var(--text);cursor:pointer;text-align:left}
+.rblock-menu-item:hover,.rblock-menu-item.on{background:var(--primary-soft)}
+.rm-ico{width:22px;height:22px;border:1px solid var(--line);border-radius:5px;display:flex;align-items:center;justify-content:center;font-size:10.5px;font-weight:700;color:var(--muted);flex:0 0 auto}
+.rblock-menu-empty{font-size:12px;color:var(--muted);padding:10px}
+@media (max-width:900px){
+  .notion-editor{padding:18px 18px 30px 40px}
+  .notion-editor.is-empty:before{left:40px;top:18px}
+  .rt-float .review-toolbar{max-width:calc(100vw - 16px)}
+}
